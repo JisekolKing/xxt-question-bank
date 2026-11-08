@@ -25,7 +25,9 @@
   }
 
   function normalizeScope(value) {
-    return value === "course" ? "course" : "selected";
+    return value === "course" || value === "wrong"
+      ? value
+      : "selected";
   }
 
   function normalizeSnapshot(raw) {

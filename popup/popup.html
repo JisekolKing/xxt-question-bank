@@ -21,6 +21,7 @@
         <p class="app__version">版本 <span id="version">—</span> · 第四阶段</p>
       </div>
       <a class="app__library-link" id="open-library" href="library.html" target="_blank">完整题库</a>
+      <a class="app__library-link app__library-link--wrong" id="open-wrong" href="library.html#wrong" target="_blank">错题本</a>
     </header>
 
     <nav class="tabs" role="tablist" aria-label="功能切换">
@@ -385,13 +386,30 @@
           <span id="practice-progress-text">第 1 / 1 题</span>
           <span id="practice-progress-remaining"></span>
         </div>
+        <details class="practice-overview" open>
+          <summary>
+            <span>题目总览</span>
+            <span id="practice-overview-summary">已答 0 / 0</span>
+          </summary>
+          <div class="practice-overview__legend">
+            <span class="legend-item legend-current">当前</span>
+            <span class="legend-item legend-correct">答对</span>
+            <span class="legend-item legend-wrong">答错</span>
+            <span class="legend-item legend-unknown">未知</span>
+            <span class="legend-item legend-unanswered">未答</span>
+          </div>
+          <div class="practice-overview__grid" id="practice-overview-grid"></div>
+        </details>
         <div id="practice-question"></div>
         <p class="practice-feedback" id="practice-feedback" hidden></p>
         <div class="row-actions">
+          <button type="button" class="secondary-button" id="practice-prev">
+            上一题
+          </button>
           <button type="button" class="recognizer__button" id="practice-submit">
             提交答案
           </button>
-          <button type="button" class="secondary-button" id="practice-next" hidden>
+          <button type="button" class="secondary-button" id="practice-next">
             下一题
           </button>
           <button type="button" class="secondary-button" id="practice-ask-ai">
@@ -407,12 +425,21 @@
       <section class="library-card" id="practice-summary" hidden>
         <h2 class="recognizer__title">练习总结</h2>
         <p class="practice-summary" id="practice-summary-text"></p>
+        <div class="wrong-review" id="practice-wrong-section" hidden>
+          <h3>本次错题</h3>
+          <div class="wrong-review__list" id="practice-wrong-list"></div>
+          <button type="button" class="secondary-button" id="practice-add-wrong">加入错题本</button>
+          <p class="library-status" id="practice-wrong-status"></p>
+        </div>
         <div class="row-actions">
           <button type="button" class="recognizer__button" id="practice-restart">
             再练一次
           </button>
           <button type="button" class="secondary-button" id="practice-back">
             返回题库
+          </button>
+          <button type="button" class="secondary-button" id="practice-open-wrong">
+            打开错题本
           </button>
         </div>
       </section>
@@ -432,6 +459,7 @@
   <script src="question-bank-storage.js"></script>
   <script src="practice.js"></script>
   <script src="practice-resume.js"></script>
+  <script src="wrong-book.js"></script>
   <script src="../content/snapshot.js"></script>
   <script src="../content/question-parser.js"></script>
   <script src="popup.js"></script>

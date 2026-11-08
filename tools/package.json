@@ -4,7 +4,7 @@
     "version":  "0.1.0",
     "description":  "开发测试工具，不参与浏览器扩展运行",
     "scripts":  {
-                    "test":  "node test-recognition.js \u0026\u0026 node test-question-parser.js \u0026\u0026 node test-cxsecret.js \u0026\u0026 node test-course-context.js \u0026\u0026 node test-course-index.js \u0026\u0026 node test-course-routing.js \u0026\u0026 node test-chapter-study.js \u0026\u0026 node test-popup-timeout.js \u0026\u0026 node test-answer-ui.js \u0026\u0026 node test-judgment-merge.js \u0026\u0026 node test-chapter-identity.js \u0026\u0026 node test-question-dedupe.js \u0026\u0026 node test-question-bank.js \u0026\u0026 node test-question-bank-storage.js \u0026\u0026 node test-question-bank-ui.js \u0026\u0026 node test-practice.js \u0026\u0026 node test-practice-resume.js \u0026\u0026 node test-library-page.js",
+                    "test":  "node test-recognition.js \u0026\u0026 node test-question-parser.js \u0026\u0026 node test-cxsecret.js \u0026\u0026 node test-course-context.js \u0026\u0026 node test-course-index.js \u0026\u0026 node test-course-routing.js \u0026\u0026 node test-chapter-study.js \u0026\u0026 node test-popup-timeout.js \u0026\u0026 node test-answer-ui.js \u0026\u0026 node test-judgment-merge.js \u0026\u0026 node test-chapter-identity.js \u0026\u0026 node test-question-dedupe.js \u0026\u0026 node test-question-bank.js \u0026\u0026 node test-question-bank-storage.js \u0026\u0026 node test-question-bank-ui.js \u0026\u0026 node test-practice.js \u0026\u0026 node test-practice-resume.js \u0026\u0026 node test-wrong-book.js \u0026\u0026 node test-library-page.js",
                     "test:recognition":  "node test-recognition.js",
                     "test:parser":  "node test-question-parser.js",
                     "test:cxsecret":  "node test-cxsecret.js",
@@ -22,7 +22,8 @@
                     "test:question-bank-ui":  "node test-question-bank-ui.js",
                     "test:practice":  "node test-practice.js",
                     "test:library-page":  "node test-library-page.js",
-                    "test:practice-resume":  "node test-practice-resume.js"
+                    "test:practice-resume":  "node test-practice-resume.js",
+                    "test:wrong-book":  "node test-wrong-book.js"
                 },
     "devDependencies":  {
                             "linkedom":  "0.18.14"

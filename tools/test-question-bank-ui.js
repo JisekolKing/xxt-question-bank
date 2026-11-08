@@ -23,6 +23,12 @@ const Practice = require(path.join(
   "popup",
   "practice.js"
 ));
+const WrongBook = require(path.join(
+  __dirname,
+  "..",
+  "popup",
+  "wrong-book.js"
+));
 
 const ROOT = path.join(__dirname, "..");
 const HTML = fs.readFileSync(
@@ -104,6 +110,7 @@ function createSandbox() {
     QuestionBank: Bank,
     QuestionBankStorage: Storage,
     QuestionPractice: Practice,
+    WrongBook,
     CourseIndex: require(path.join(ROOT, "popup", "course-index.js")),
     CourseContext: require(path.join(ROOT, "popup", "course-context.js"))
   };
@@ -750,6 +757,31 @@ test("自选章节模式可勾选多个章节", async () => {
   assert.match(
     document.getElementById("practice-progress-text").textContent,
     /1 \/ 2/
+  );
+});
+
+test("popup 练习总结可加入错题本", async () => {
+  const { sandbox, document, window } = createSandbox();
+  const store = sandbox.getQuestionStore();
+  await store.saveOfficialQuestion(question(), context());
+  await sandbox.refreshPracticeSetup();
+  assert.strictEqual(selectFirstChapter(document, window), true);
+  await sandbox.startPracticeSession();
+  const wrong = Array.from(
+    document.querySelectorAll("#practice-question input")
+  ).find((input) => input.value === "B");
+  wrong.checked = true;
+  wrong.dispatchEvent(new window.Event("change", { bubbles: true }));
+  await sandbox.submitPracticeAnswer();
+  sandbox.nextPracticeQuestion();
+  assert.strictEqual(
+    document.getElementById("practice-wrong-section").hidden,
+    false
+  );
+  await sandbox.addPracticeWrongToBook();
+  assert.match(
+    document.getElementById("practice-wrong-status").textContent,
+    /已加入错题本/
   );
 });
 

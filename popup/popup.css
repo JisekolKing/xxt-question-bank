@@ -1210,3 +1210,143 @@ body {
   margin: 0;
   flex-wrap: nowrap;
 }
+
+#open-library {
+  margin-left: auto;
+}
+
+#open-wrong {
+  margin-left: 4px;
+}
+
+.wrong-review {
+  margin: 10px 0;
+  padding: 8px;
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+.wrong-review h3 {
+  margin: 0 0 5px;
+  font-size: 12px;
+}
+
+.wrong-review__list {
+  display: grid;
+  gap: 4px;
+  max-height: 150px;
+  margin: 6px 0;
+  overflow: auto;
+}
+
+.wrong-review__item {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  padding: 5px 6px;
+  border: 1px solid var(--panel-border);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.wrong-review__item input {
+  margin-top: 2px;
+  accent-color: var(--accent);
+}
+
+.practice-overview {
+  margin: 10px 0 12px;
+  padding: 8px;
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+.practice-overview summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.practice-overview summary span:last-child {
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-weight: 400;
+}
+
+.practice-overview__legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0;
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+.legend-item::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 3px;
+  border: 1px solid currentColor;
+  border-radius: 2px;
+  vertical-align: -1px;
+}
+
+.legend-current::before { background: var(--accent); border-color: var(--accent); }
+.legend-correct::before { background: var(--success-soft); border-color: var(--success); }
+.legend-wrong::before { background: var(--warn-bg); border-color: var(--warn-border); }
+.legend-unknown::before { background: var(--panel); border-color: var(--text-faint); }
+.legend-unanswered::before { background: var(--panel); border-color: var(--panel-border); }
+
+.practice-overview__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(30px, 1fr));
+  gap: 5px;
+  max-height: 180px;
+  overflow: auto;
+}
+
+.overview-number {
+  min-height: 28px;
+  padding: 3px;
+  border: 1px solid var(--panel-border);
+  border-radius: 5px;
+  background: var(--panel);
+  color: var(--text-muted);
+  font-size: 10.5px;
+  line-height: 1;
+}
+
+.overview-number.is-correct {
+  border-color: var(--success);
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.overview-number.is-wrong {
+  border-color: var(--warn-border);
+  background: var(--warn-bg);
+  color: var(--warn-text);
+}
+
+.overview-number.is-unknown {
+  border-color: var(--text-faint);
+  color: var(--text-faint);
+}
+
+.overview-number.is-current {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}

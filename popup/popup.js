@@ -42,6 +42,7 @@ const state = {
     selection: [],
     submitted: false,
     startedAt: 0,
+    wrongCandidates: [],
     resume: null
   },
   backup: null
@@ -165,6 +166,8 @@ function cacheElements() {
   ui.questionBadge = document.getElementById("question-count-badge");
   ui.pendingBadge = document.getElementById("pending-count-badge");
   ui.openLibrary = document.getElementById("open-library");
+  ui.openWrong = document.getElementById("open-wrong");
+
 
   ui.button = document.getElementById("detect-button");
   ui.buttonLabel = document.getElementById("detect-button-label");
@@ -243,15 +246,23 @@ function cacheElements() {
   ui.practiceSession = document.getElementById("practice-session");
   ui.practiceProgressText = document.getElementById("practice-progress-text");
   ui.practiceProgressRemaining = document.getElementById("practice-progress-remaining");
+  ui.practiceOverviewGrid = document.getElementById("practice-overview-grid");
+  ui.practiceOverviewSummary = document.getElementById("practice-overview-summary");
   ui.practiceQuestion = document.getElementById("practice-question");
   ui.practiceFeedback = document.getElementById("practice-feedback");
   ui.practiceSubmit = document.getElementById("practice-submit");
   ui.practiceNext = document.getElementById("practice-next");
+  ui.practicePrev = document.getElementById("practice-prev");
   ui.practiceAskAi = document.getElementById("practice-ask-ai");
   ui.practiceAiStatus = document.getElementById("practice-ai-status");
   ui.practiceQuit = document.getElementById("practice-quit");
   ui.practiceSummary = document.getElementById("practice-summary");
   ui.practiceSummaryText = document.getElementById("practice-summary-text");
+  ui.practiceWrongSection = document.getElementById("practice-wrong-section");
+  ui.practiceWrongList = document.getElementById("practice-wrong-list");
+  ui.practiceWrongStatus = document.getElementById("practice-wrong-status");
+  ui.practiceAddWrong = document.getElementById("practice-add-wrong");
+  ui.practiceOpenWrong = document.getElementById("practice-open-wrong");
   ui.practiceRestart = document.getElementById("practice-restart");
   ui.practiceBack = document.getElementById("practice-back");
 }
@@ -3364,6 +3375,7 @@ async function startPracticeSession() {
   state.practice.selectedChapterKey =
     scope === "chapter" ? chapterKey : "";
   clearPracticeAiStatus();
+  state.practice.wrongCandidates = [];
   savePracticeResume();
 
 
@@ -3380,7 +3392,9 @@ function practiceCurrentQuestion() {
 
 function practiceSelectionFromInputs() {
   const inputs = ui.practiceQuestion
-    ? Array.from(ui.practiceQuestion.querySelectorAll("input:checked"))
+    ? Array.from(ui.practiceQuestion.querySelectorAll("input")).filter(
+        (input) => input.checked
+      )
     : [];
   return inputs.map((input) => input.value).sort();
 }
@@ -3545,6 +3559,8 @@ function renderPracticeResumeBanner() {
       ? "课程合并题库"
       : snapshot.scope === "selected"
       ? "自选章节"
+      : snapshot.scope === "wrong"
+      ? "错题本"
       : "按章节";
   ui.practiceResumeText.textContent =
     `${snapshot.courseName || "上次练习"} · ${scopeLabel} · ` +
@@ -3623,6 +3639,8 @@ function renderPracticeQuestion() {
         ? "合并题库 · "
         : state.practice.scope === "selected"
         ? "自选章节 · "
+        : state.practice.scope === "wrong"
+        ? "错题本 · "
         : "";
     ui.practiceProgressRemaining.textContent = `${scopePrefix}剩余 ${
       session.total - index - 1
@@ -3686,8 +3704,11 @@ function renderPracticeQuestion() {
   if (ui.practiceSubmit) {
     ui.practiceSubmit.hidden = state.practice.submitted;
   }
+  if (ui.practicePrev) {
+    ui.practicePrev.disabled = index === 0;
+  }
   if (ui.practiceNext) {
-    ui.practiceNext.hidden = !state.practice.submitted;
+    ui.practiceNext.hidden = false;
     ui.practiceNext.textContent =
       index + 1 >= session.total ? "查看总结" : "下一题";
   }
@@ -3698,6 +3719,51 @@ function renderPracticeQuestion() {
     ui.practiceFeedback.hidden = true;
     ui.practiceFeedback.textContent = "";
   }
+  renderPracticeOverview();
+}
+
+function renderPracticeOverview() {
+  const session = state.practice.session;
+  if (!session || !ui.practiceOverviewGrid) return;
+  ui.practiceOverviewGrid.textContent = "";
+  let answered = 0;
+  session.questions.forEach((question, index) => {
+    const answer = state.practice.answers[index];
+    if (answer) answered += 1;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "overview-number";
+    button.textContent = String(index + 1);
+    if (index === state.practice.index) {
+      button.classList.add("is-current");
+    }
+    if (answer) {
+      if (answer.result === "correct") {
+        button.classList.add("is-correct");
+      } else if (answer.result === "incorrect") {
+        button.classList.add("is-wrong");
+      } else {
+        button.classList.add("is-unknown");
+      }
+    } else {
+      button.classList.add("is-unanswered");
+    }
+    button.title =
+      `第 ${index + 1} 题 · ` +
+      (answer
+        ? answer.result === "correct"
+          ? "答对"
+          : answer.result === "incorrect"
+          ? "答错"
+          : "答案未知"
+        : "未答");
+    button.addEventListener("click", () => {
+      loadPracticeIndex(index);
+    });
+    ui.practiceOverviewGrid.append(button);
+  });
+  ui.practiceOverviewSummary.textContent =
+    `已答 ${answered} / ${session.total}`;
 }
 
 function renderPracticeFeedback(question, answer, practice) {
@@ -3755,19 +3821,32 @@ async function submitPracticeAnswer() {
   renderPracticeQuestion();
 }
 
+function loadPracticeIndex(index) {
+  const session = state.practice.session;
+  if (!session || index < 0 || index >= session.total) return;
+  state.practice.index = index;
+  const answer = state.practice.answers[index];
+  state.practice.selection =
+    answer && answer.userAnswer ? answer.userAnswer.split("") : [];
+  state.practice.submitted = Boolean(answer);
+  clearPracticeAiStatus();
+  savePracticeResume();
+  renderPracticeQuestion();
+}
+
 function nextPracticeQuestion() {
   const session = state.practice.session;
-  if (!session || !state.practice.submitted) return;
+  if (!session) return;
   if (state.practice.index + 1 >= session.total) {
     finishPracticeSession();
     return;
   }
-  state.practice.index += 1;
-  state.practice.selection = [];
-  state.practice.submitted = false;
-  clearPracticeAiStatus();
-  savePracticeResume();
-  renderPracticeQuestion();
+  loadPracticeIndex(state.practice.index + 1);
+}
+
+function previousPracticeQuestion() {
+  if (!state.practice.session) return;
+  loadPracticeIndex(state.practice.index - 1);
 }
 
 function finishPracticeSession() {
@@ -3790,8 +3869,79 @@ function finishPracticeSession() {
     `答案未知：${summary.unknown}\n` +
     `正确率：${summary.accuracy}%\n` +
     `用时：${Math.max(1, Math.round(summary.elapsedMs / 1000))} 秒`;
+  state.practice.wrongCandidates = [];
+  session.questions.forEach((question, index) => {
+    const answer = state.practice.answers[index];
+    if (answer && answer.result === "incorrect") {
+      state.practice.wrongCandidates.push({
+        question,
+        attempt: answer
+      });
+    }
+  });
+  renderPracticeWrongReview();
   discardPracticeResume();
   state.practice.session = null;
+}
+
+function getWrongBookStore() {
+  if (!globalThis.WrongBook) return null;
+  if (!state.practice.wrongStore) {
+    state.practice.wrongStore = globalThis.WrongBook.createWrongBookStore({
+      storage: chrome.storage.local,
+      now: Date.now
+    });
+  }
+  return state.practice.wrongStore;
+}
+
+function renderPracticeWrongReview() {
+  if (!ui.practiceWrongSection) return;
+  const candidates = state.practice.wrongCandidates || [];
+  const list = ui.practiceWrongList;
+  list.textContent = "";
+  ui.practiceWrongSection.hidden = candidates.length === 0;
+  if (!candidates.length) return;
+  candidates.forEach((item, index) => {
+    const label = document.createElement("label");
+    label.className = "wrong-review__item";
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.value = String(index);
+    input.checked = true;
+    const text = document.createElement("span");
+    text.textContent = `${item.question.stem || "（题干不可读）"}`;
+    label.append(input, text);
+    list.append(label);
+  });
+  ui.practiceWrongStatus.textContent = `本次有 ${candidates.length} 道错题。`;
+}
+
+async function addPracticeWrongToBook() {
+  const store = getWrongBookStore();
+  if (!store) {
+    ui.practiceWrongStatus.textContent = "错题本存储不可用。";
+    return;
+  }
+  const selected = Array.from(
+    ui.practiceWrongList.querySelectorAll("input[type=checkbox]")
+  )
+    .filter((input) => input.checked)
+    .map((input) => Number(input.value));
+  const items = selected
+    .map((index) => state.practice.wrongCandidates[index])
+    .filter(Boolean);
+  if (!items.length) {
+    ui.practiceWrongStatus.textContent = "请至少选择一道错题。";
+    return;
+  }
+  const result = await store.addMany(items);
+  if (!result.ok) {
+    ui.practiceWrongStatus.textContent = result.error.message;
+    return;
+  }
+  ui.practiceWrongStatus.textContent =
+    `已加入错题本：新增 ${result.added}，更新 ${result.updated}。`;
 }
 
 function exitPractice() {
@@ -3804,6 +3954,7 @@ function exitPractice() {
   ui.practiceSummary.hidden = true;
   ui.practiceSetup.hidden = false;
   clearPracticeAiStatus();
+  state.practice.wrongCandidates = [];
   updatePracticeStartState();
 }
 
@@ -3860,8 +4011,25 @@ function bindPracticeEvents() {
       setPracticeAiStatus(error.message, true)
     );
   });
+  ui.practiceAddWrong?.addEventListener("click", () => {
+    addPracticeWrongToBook().catch((error) => {
+      ui.practiceWrongStatus.textContent = error.message;
+    });
+  });
+  ui.practiceOpenWrong?.addEventListener("click", () => {
+    if (hasExtensionApi() && chrome.tabs?.create) {
+      chrome.tabs.create({
+        url: chrome.runtime.getURL("popup/library.html#wrong")
+      });
+    } else {
+      window.open("library.html#wrong", "_blank");
+    }
+  });
   ui.practiceNext?.addEventListener("click", () => {
     nextPracticeQuestion();
+  });
+  ui.practicePrev?.addEventListener("click", () => {
+    previousPracticeQuestion();
   });
   ui.practiceQuit?.addEventListener("click", () => {
     exitPractice();
@@ -3986,6 +4154,19 @@ async function init() {
         });
       } else {
         window.open("library.html", "_blank");
+      }
+    });
+  }
+
+  if (ui.openWrong) {
+    ui.openWrong.addEventListener("click", (event) => {
+      event.preventDefault();
+      if (hasExtensionApi() && chrome.tabs?.create) {
+        chrome.tabs.create({
+          url: chrome.runtime.getURL("popup/library.html#wrong")
+        });
+      } else {
+        window.open("library.html#wrong", "_blank");
       }
     });
   }

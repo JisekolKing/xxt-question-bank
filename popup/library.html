@@ -18,6 +18,9 @@
     <nav class="main-nav" aria-label="主导航">
       <button class="nav-button is-active" data-view="questions" type="button">题库</button>
       <button class="nav-button" data-view="practice" type="button">模拟练习</button>
+      <button class="nav-button" data-view="wrong" type="button">
+        错题本 <span class="nav-badge" id="wrong-badge" hidden>0</span>
+      </button>
       <button class="nav-button" data-view="pending" type="button">
         待确认 <span class="nav-badge" id="pending-badge" hidden>0</span>
       </button>
@@ -111,9 +114,24 @@
             <span id="practice-progress">第 1 / 1 题</span>
             <span id="practice-remaining"></span>
           </div>
+          <details class="practice-overview" open>
+            <summary>
+              <span>题目总览</span>
+              <span id="practice-overview-summary">已答 0 / 0</span>
+            </summary>
+            <div class="practice-overview__legend">
+              <span class="legend-item legend-current">当前</span>
+              <span class="legend-item legend-correct">答对</span>
+              <span class="legend-item legend-wrong">答错</span>
+              <span class="legend-item legend-unknown">未知</span>
+              <span class="legend-item legend-unanswered">未答</span>
+            </div>
+            <div class="practice-overview__grid" id="practice-overview-grid"></div>
+          </details>
           <div id="practice-question"></div>
           <div class="feedback" id="practice-feedback" hidden></div>
           <div class="actions">
+            <button class="secondary-button" id="practice-prev" type="button">上一题</button>
             <button class="primary-button" id="practice-submit" type="button">提交答案</button>
             <button class="secondary-button" id="practice-next" type="button" hidden>下一题</button>
             <button class="secondary-button" id="practice-ask-ai" type="button">问 DeepSeek</button>
@@ -126,12 +144,41 @@
           <p class="eyebrow">练习完成</p>
           <h2>练习总结</h2>
           <div class="summary-grid" id="practice-summary-text"></div>
+          <div class="wrong-review" id="practice-wrong-section" hidden>
+            <h3>本次错题</h3>
+            <p class="hint">勾选要加入错题本的题目。</p>
+            <div class="wrong-review__list" id="practice-wrong-list"></div>
+            <button class="primary-button" id="practice-add-wrong" type="button">加入错题本</button>
+            <p class="hint" id="practice-wrong-status"></p>
+          </div>
           <div class="actions">
             <button class="primary-button" id="practice-restart" type="button">再练一次</button>
             <button class="secondary-button" id="practice-back" type="button">返回题库</button>
+            <button class="text-button" id="practice-open-wrong" type="button">打开错题本</button>
           </div>
         </section>
       </div>
+    </section>
+
+    <section class="view" id="view-wrong">
+      <section class="panel">
+        <div class="panel__head">
+          <div>
+            <p class="eyebrow">错题本</p>
+            <h2>需要复习的题目</h2>
+            <p class="hint" id="wrong-status">错题会独立保存在本地。</p>
+          </div>
+          <div class="wrong-actions">
+            <select id="wrong-mode" class="select" aria-label="错题重做模式">
+              <option value="sequential">顺序重做</option>
+              <option value="random">随机重做</option>
+            </select>
+            <button class="primary-button" id="wrong-redo" type="button" disabled>重做错题</button>
+            <button class="text-button" id="wrong-clear" type="button" hidden>清空错题本</button>
+          </div>
+        </div>
+        <div class="wrong-list" id="wrong-list"></div>
+      </section>
     </section>
 
     <section class="view" id="view-pending">
@@ -186,6 +233,7 @@
   <script src="question-bank-storage.js"></script>
   <script src="practice.js"></script>
   <script src="practice-resume.js"></script>
+  <script src="wrong-book.js"></script>
   <script src="library.js"></script>
 </body>
 </html>

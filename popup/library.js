@@ -16,6 +16,8 @@
     pendingTargetCourse: "",
     pendingTargetChapters: [],
     backup: null,
+    wrongStore: null,
+    wrong: [],
     practice: {
       courses: [],
       chapters: [],
@@ -27,6 +29,7 @@
       selection: [],
       submitted: false,
       startedAt: 0,
+      wrongCandidates: [],
       resume: null
     }
   };
@@ -100,6 +103,7 @@
     });
     if (view === "pending") loadPending();
     if (view === "practice") loadPracticeCourses();
+    if (view === "wrong") loadWrongBook();
   }
 
   async function refreshLibrary() {
@@ -696,6 +700,7 @@
     state.practice.submitted = false;
     state.practice.startedAt = Date.now();
     state.practice.chapterCount = chapterCount;
+    state.practice.wrongCandidates = [];
     clearPracticeAiStatus();
     savePracticeResume();
     byId("practice-setup").hidden = true;
@@ -712,8 +717,9 @@
 
   function selectedPracticeValues() {
     return Array.from(
-      byId("practice-question").querySelectorAll("input:checked")
+      byId("practice-question").querySelectorAll("input")
     )
+      .filter((input) => input.checked)
       .map((input) => input.value)
       .sort();
   }
@@ -946,7 +952,17 @@
         ? "合并题库 · "
         : state.practice.scope === "selected"
         ? "自选章节 · "
+        : state.practice.scope === "wrong"
+        ? "错题本 · "
         : "") + `剩余 ${session.total - index - 1} 题`;
+    const prev = byId("practice-prev");
+    if (prev) prev.disabled = index === 0;
+    const next = byId("practice-next");
+    if (next) {
+      next.hidden = false;
+      next.textContent =
+        index + 1 >= session.total ? "查看总结" : "下一题";
+    }
     const container = byId("practice-question");
     container.textContent = "";
     const title = el(
@@ -1006,7 +1022,7 @@
     });
     container.append(title, options);
     byId("practice-submit").hidden = state.practice.submitted;
-    byId("practice-next").hidden = !state.practice.submitted;
+    byId("practice-next").hidden = false;
     byId("practice-next").textContent =
       index + 1 >= session.total ? "查看总结" : "下一题";
     if (answer) renderPracticeFeedback(question, answer);
@@ -1014,6 +1030,50 @@
       byId("practice-feedback").hidden = true;
       byId("practice-feedback").textContent = "";
     }
+    renderPracticeOverview();
+  }
+
+  function renderPracticeOverview() {
+    const session = state.practice.session;
+    const grid = byId("practice-overview-grid");
+    if (!session || !grid) return;
+    grid.textContent = "";
+    let answered = 0;
+    session.questions.forEach((question, index) => {
+      const answer = state.practice.answers[index];
+      if (answer) answered += 1;
+      const button = el("button", "overview-number", String(index + 1));
+      button.type = "button";
+      if (index === state.practice.index) {
+        button.classList.add("is-current");
+      }
+      if (answer) {
+        if (answer.result === "correct") {
+          button.classList.add("is-correct");
+        } else if (answer.result === "incorrect") {
+          button.classList.add("is-wrong");
+        } else {
+          button.classList.add("is-unknown");
+        }
+      } else {
+        button.classList.add("is-unanswered");
+      }
+      button.title =
+        `第 ${index + 1} 题 · ` +
+        (answer
+          ? answer.result === "correct"
+            ? "答对"
+            : answer.result === "incorrect"
+            ? "答错"
+            : "答案未知"
+          : "未答");
+      button.addEventListener("click", () => {
+        loadPracticeIndex(index);
+      });
+      grid.append(button);
+    });
+    byId("practice-overview-summary").textContent =
+      `已答 ${answered} / ${session.total}`;
   }
 
   function renderPracticeFeedback(question, answer) {
@@ -1068,19 +1128,32 @@
     renderPractice();
   }
 
+  function loadPracticeIndex(index) {
+    const session = state.practice.session;
+    if (!session || index < 0 || index >= session.total) return;
+    state.practice.index = index;
+    const answer = state.practice.answers[index];
+    state.practice.selection =
+      answer && answer.userAnswer ? answer.userAnswer.split("") : [];
+    state.practice.submitted = Boolean(answer);
+    clearPracticeAiStatus();
+    savePracticeResume();
+    renderPractice();
+  }
+
   function nextPractice() {
     const session = state.practice.session;
-    if (!session || !state.practice.submitted) return;
+    if (!session) return;
     if (state.practice.index + 1 >= session.total) {
       finishPractice();
       return;
     }
-    state.practice.index += 1;
-    state.practice.selection = [];
-    state.practice.submitted = false;
-    clearPracticeAiStatus();
-    savePracticeResume();
-    renderPractice();
+    loadPracticeIndex(state.practice.index + 1);
+  }
+
+  function previousPractice() {
+    if (!state.practice.session) return;
+    loadPracticeIndex(state.practice.index - 1);
   }
 
   function finishPractice() {
@@ -1112,8 +1185,79 @@
       item.append(strong, el("span", "", label));
       grid.append(item);
     });
+    state.practice.wrongCandidates = [];
+    session.questions.forEach((question, index) => {
+      const answer = state.practice.answers[index];
+      if (answer && answer.result === "incorrect") {
+        state.practice.wrongCandidates.push({
+          question,
+          attempt: answer
+        });
+      }
+    });
+    renderPracticeWrongReview();
     discardPracticeResume();
     state.practice.session = null;
+  }
+
+  function renderPracticeWrongReview() {
+    const section = byId("practice-wrong-section");
+    const list = byId("practice-wrong-list");
+    list.textContent = "";
+    const candidates = state.practice.wrongCandidates || [];
+    section.hidden = candidates.length === 0;
+    if (!candidates.length) return;
+    candidates.forEach((item, index) => {
+      const label = el("label", "wrong-review__item");
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.value = String(index);
+      input.checked = true;
+      label.append(
+        input,
+        el(
+          "span",
+          "",
+          `${item.question.stem || "（题干不可读）"}（最近作答：${
+            item.attempt.userAnswer || "未记录"
+          }）`
+        )
+      );
+      list.append(label);
+    });
+    byId("practice-wrong-status").textContent =
+      `本次有 ${candidates.length} 道错题，可勾选后加入错题本。`;
+  }
+
+  async function addPracticeWrongToBook() {
+    const store = getWrongStore();
+    if (!store) {
+      byId("practice-wrong-status").textContent = "错题本存储不可用。";
+      return;
+    }
+    const selected = Array.from(
+      byId("practice-wrong-list").querySelectorAll(
+        "input[type=checkbox]"
+      )
+    )
+      .filter((input) => input.checked)
+      .map((input) => Number(input.value));
+    const items = selected
+      .map((index) => state.practice.wrongCandidates[index])
+      .filter(Boolean);
+    if (!items.length) {
+      byId("practice-wrong-status").textContent = "请至少选择一道错题。";
+      return;
+    }
+    const result = await store.addMany(items);
+    if (!result.ok) {
+      byId("practice-wrong-status").textContent =
+        result.error.message;
+      return;
+    }
+    byId("practice-wrong-status").textContent =
+      `已加入错题本：新增 ${result.added}，更新 ${result.updated}。`;
+    await loadWrongBook();
   }
 
   function exitPractice() {
@@ -1123,9 +1267,145 @@
     byId("practice-summary").hidden = true;
     byId("practice-setup").hidden = false;
     clearPracticeAiStatus();
+    state.practice.wrongCandidates = [];
+  }
+
+  /* ---------- 错题本 ---------- */
+
+  function getWrongStore() {
+    if (!globalThis.WrongBook) return null;
+    if (!state.wrongStore) {
+      state.wrongStore = globalThis.WrongBook.createWrongBookStore({
+        storage: chrome.storage.local,
+        now: Date.now
+      });
+    }
+    return state.wrongStore;
+  }
+
+  function updateWrongBadge() {
+    const badge = byId("wrong-badge");
+    badge.hidden = state.wrong.length === 0;
+    badge.textContent = String(state.wrong.length);
+  }
+
+  function renderWrongBook() {
+    const list = byId("wrong-list");
+    list.textContent = "";
+    byId("wrong-clear").hidden = state.wrong.length === 0;
+    const redo = byId("wrong-redo");
+    redo.disabled = state.wrong.length === 0;
+    byId("wrong-status").textContent = state.wrong.length
+      ? `共 ${state.wrong.length} 道错题。`
+      : "错题本为空。";
+    if (!state.wrong.length) {
+      list.append(el("p", "wrong-empty", "完成练习后可把错题加入这里。"));
+      updateWrongBadge();
+      return;
+    }
+    state.wrong.forEach((entry) => {
+      const remove = el("button", "text-button", "移出错题本");
+      remove.type = "button";
+      remove.addEventListener("click", () => {
+        removeWrongEntry(entry.id).catch((error) =>
+          setWrongStatus(error.message, true)
+        );
+      });
+      const card = renderQuestionCard(entry.question, {
+        actions: remove
+      });
+      const meta = el(
+        "p",
+        "wrong-entry-meta",
+        `课程：${entry.courseName || "未知"} · 章节：${
+          entry.chapterName || "未知"
+        } · 错误次数：${entry.wrongCount} · 最近作答：${
+          entry.lastUserAnswer || "未记录"
+        }`
+      );
+      card.append(meta);
+      list.append(card);
+    });
+    updateWrongBadge();
+  }
+
+  function startWrongBookPractice() {
+    if (!state.wrong.length || !Practice) return;
+    const questions = state.wrong
+      .map((entry) => entry.question)
+      .filter(Boolean);
+    if (!questions.length) {
+      setWrongStatus("错题本中没有可重做的题目。", true);
+      return;
+    }
+    const session = Practice.createSession(questions, {
+      mode: byId("wrong-mode").value
+    });
+    state.practice.session = session;
+    state.practice.scope = "wrong";
+    state.practice.scopeLabel = "错题本";
+    state.practice.index = 0;
+    state.practice.answers = [];
+    state.practice.selection = [];
+    state.practice.submitted = false;
+    state.practice.startedAt = Date.now();
+    state.practice.chapterCount = 1;
+    state.practice.wrongCandidates = [];
+    clearPracticeAiStatus();
+    switchView("practice");
+    byId("practice-setup").hidden = true;
+    byId("practice-summary").hidden = true;
+    byId("practice-session").hidden = false;
+    renderPractice();
+    savePracticeResume();
+  }
+
+  function setWrongStatus(text, warning) {
+    const status = byId("wrong-status");
+    status.textContent = text || "";
+    status.className = warning ? "hint library-warning" : "hint";
+  }
+
+  async function loadWrongBook() {
+    const store = getWrongStore();
+    if (!store) {
+      renderWrongBook();
+      return;
+    }
+    const result = await store.list();
+    state.wrong = result.ok ? result.entries : [];
+    renderWrongBook();
+  }
+
+  async function removeWrongEntry(id) {
+    const store = getWrongStore();
+    if (!store) return;
+    const result = await store.remove(id);
+    if (!result.ok) {
+      setWrongStatus(result.error.message, true);
+      return;
+    }
+    state.wrong = result.entries;
+    renderWrongBook();
+  }
+
+  async function clearWrongBook() {
+    const store = getWrongStore();
+    if (!store) return;
+    if (!window.confirm("确定清空错题本？此操作只删除错题记录，不删除题库题目。")) {
+      return;
+    }
+    const result = await store.clear();
+    if (!result.ok) {
+      setWrongStatus(result.error.message, true);
+      return;
+    }
+    state.wrong = [];
+    renderWrongBook();
   }
 
   /* ---------- pending ---------- */
+
 
   async function loadPending() {
     const store = getStore();
@@ -1393,7 +1673,20 @@
     });
     byId("practice-start").addEventListener("click", startPractice);
     byId("practice-submit").addEventListener("click", submitPractice);
+    byId("practice-prev").addEventListener("click", previousPractice);
     byId("practice-next").addEventListener("click", nextPractice);
+    byId("practice-add-wrong").addEventListener("click", () => {
+      addPracticeWrongToBook().catch((error) => {
+        byId("practice-wrong-status").textContent = error.message;
+      });
+    });
+    byId("practice-open-wrong").addEventListener("click", () => {
+      switchView("wrong");
+    });
+    byId("wrong-clear").addEventListener("click", () => {
+      clearWrongBook().catch((error) => setWrongStatus(error.message, true));
+    });
+    byId("wrong-redo").addEventListener("click", startWrongBookPractice);
     byId("practice-ask-ai").addEventListener("click", () => {
       askPracticeDeepSeek().catch((error) =>
         setPracticeAiStatus(error.message, true)
@@ -1434,7 +1727,11 @@
     bind();
     await refreshLibrary();
     await loadPending();
+    await loadWrongBook();
     await loadPracticeResume();
+    if (location.hash === "#wrong") {
+      switchView("wrong");
+    }
   }
 
   document.addEventListener("DOMContentLoaded", () => {

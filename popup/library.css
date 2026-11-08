@@ -224,12 +224,12 @@ button { cursor: pointer; }
   border-radius: var(--radius);
   box-shadow: var(--shadow);
 }
-.practice-layout { max-width: 980px; margin: 0 auto; }
+.practice-layout { max-width: 1280px; margin: 0 auto; }
 .form-grid, .target-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin: 14px 0; }
 .target-grid { grid-template-columns: 1fr 1fr; }
 .field { display: grid; gap: 5px; color: var(--faint); font-size: 11px; }
 .field .select { width: 100%; }
-.practice-session { margin-top: 2px; }
+.practice-session { max-width: 1280px; width: 100%; margin-top: 2px; }
 .practice-head { color: var(--muted); font-size: 12px; }
 .practice-question { margin-top: 14px; }
 .practice-question h3 { margin: 0 0 12px; font-size: 16px; line-height: 1.7; white-space: pre-wrap; }
@@ -434,4 +434,268 @@ button { cursor: pointer; }
 
 .chapter-button small {
   padding-left: 1px;
+}
+
+.wrong-review {
+  margin: 16px 0;
+  padding: 12px;
+  border: 1px solid var(--panel-border);
+  border-radius: 10px;
+  background: var(--bg);
+}
+
+.wrong-review h3 {
+  margin: 0 0 4px;
+  font-size: 14px;
+}
+
+.wrong-review__list {
+  display: grid;
+  gap: 5px;
+  max-height: 220px;
+  margin: 9px 0;
+  overflow: auto;
+}
+
+.wrong-review__item {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 7px 8px;
+  border: 1px solid var(--panel-border);
+  border-radius: 7px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.wrong-review__item input {
+  margin-top: 3px;
+  accent-color: var(--accent);
+}
+
+.wrong-list {
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.wrong-entry-meta {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.wrong-empty {
+  padding: 30px 12px;
+  color: var(--faint);
+  text-align: center;
+}
+
+.practice-overview {
+  margin: 12px 0 14px;
+  padding: 10px;
+  border: 1px solid var(--panel-border);
+  border-radius: 9px;
+  background: var(--bg);
+}
+
+.practice-overview summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.practice-overview summary span:last-child {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.practice-overview__legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 9px 0;
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.legend-item::before {
+  content: "";
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 4px;
+  border: 1px solid currentColor;
+  border-radius: 2px;
+  vertical-align: -1px;
+}
+
+.legend-current::before { background: var(--accent); border-color: var(--accent); }
+.legend-correct::before { background: var(--success-soft); border-color: var(--success); }
+.legend-wrong::before { background: var(--warn-bg); border-color: var(--warn-border); }
+.legend-unknown::before { background: var(--panel); border-color: var(--faint); }
+.legend-unanswered::before { background: var(--panel); border-color: var(--panel-border); }
+
+.practice-overview__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(34px, 1fr));
+  gap: 6px;
+  max-height: 210px;
+  overflow: auto;
+}
+
+.overview-number {
+  min-height: 32px;
+  padding: 3px;
+  border: 1px solid var(--panel-border);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1;
+}
+
+.overview-number.is-correct {
+  border-color: var(--success);
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.overview-number.is-wrong {
+  border-color: var(--warn-border);
+  background: var(--warn-bg);
+  color: var(--warn-text);
+}
+
+.overview-number.is-unknown {
+  border-color: var(--faint);
+  color: var(--faint);
+}
+
+.overview-number.is-current {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+/* 练习题居中，总览为右侧独立小卡片 */
+.practice-session:not([hidden]) {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 760px) 220px;
+  grid-template-areas:
+    ". head overview"
+    ". question overview"
+    ". feedback overview"
+    ". actions overview";
+  column-gap: 24px;
+  justify-content: center;
+  align-items: start;
+}
+
+.practice-session .practice-head { grid-area: head; }
+
+.practice-session #practice-question {
+  grid-area: question;
+  min-width: 0;
+  margin-top: 16px;
+}
+
+.practice-session .feedback { grid-area: feedback; }
+.practice-session .actions { grid-area: actions; }
+
+.practice-session .practice-overview {
+  grid-area: overview;
+  position: sticky;
+  top: 88px;
+  align-self: start;
+  width: 220px;
+  max-height: calc(100vh - 120px);
+  margin: 0;
+  padding: 12px;
+  overflow: hidden;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+}
+
+.practice-session .practice-overview__grid {
+  max-height: min(52vh, 430px);
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.practice-session .practice-overview__legend {
+  gap: 6px;
+  font-size: 10px;
+}
+
+.practice-session .overview-number {
+  min-height: 29px;
+  font-size: 10.5px;
+}
+
+@media (max-width: 1100px) {
+  .practice-session:not([hidden]) {
+    grid-template-columns: minmax(0, 1fr) 220px;
+    grid-template-areas:
+      "head overview"
+      "question overview"
+      "feedback overview"
+      "actions overview";
+  }
+}
+
+@media (max-width: 980px) {
+  .practice-session:not([hidden]) {
+    grid-template-columns: 1fr;
+    grid-template-areas:
+      "head"
+      "question"
+      "feedback"
+      "actions"
+      "overview";
+  }
+
+  .practice-session .practice-overview {
+    position: static;
+    width: auto;
+    max-height: none;
+    margin-top: 10px;
+  }
+
+  .practice-session .practice-overview__grid {
+    grid-template-columns: repeat(auto-fill, minmax(30px, 1fr));
+    max-height: 190px;
+  }
+}
+
+#practice-question > h3 {
+  margin: 0 0 14px;
+  font-size: 17px;
+  line-height: 1.75;
+  white-space: pre-wrap;
+}
+
+@media (max-width: 980px) {
+  #practice-question > h3 {
+    font-size: 16px;
+  }
+}
+
+.wrong-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.wrong-actions .select {
+  height: 34px;
 }

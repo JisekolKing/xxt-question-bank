@@ -19,6 +19,7 @@ const Storage = require(path.join(
 ));
 const Practice = require(path.join(__dirname, "..", "popup", "practice.js"));
 const Resume = require(path.join(__dirname, "..", "popup", "practice-resume.js"));
+const WrongBook = require(path.join(__dirname, "..", "popup", "wrong-book.js"));
 
 const ROOT = path.join(__dirname, "..");
 const HTML = fs.readFileSync(
@@ -132,7 +133,8 @@ function createPage() {
     QuestionBank: Bank,
     QuestionBankStorage: Storage,
     QuestionPractice: Practice,
-    PracticeResume: Resume
+    PracticeResume: Resume,
+    WrongBook
   };
   vm.createContext(sandbox);
   vm.runInContext(JS, sandbox, { filename: "library.js" });
@@ -222,7 +224,8 @@ function createPageWithStorage(local) {
     QuestionBank: Bank,
     QuestionBankStorage: Storage,
     QuestionPractice: Practice,
-    PracticeResume: Resume
+    PracticeResume: Resume,
+    WrongBook
   };
   vm.createContext(sandbox);
   vm.runInContext(JS, sandbox, { filename: "library.js" });
@@ -432,6 +435,153 @@ test("完整网页支持自选多个章节", async () => {
   assert.match(
     fresh.getElementById("practice-progress").textContent,
     /1 \/ 2/
+  );
+});
+
+test("题目总览显示做题状态并支持跳转", async () => {
+  const { local } = createPage();
+  const store = Storage.createStorage({
+    storage: {
+      async get(keys) {
+        if (keys === null) return clone(local.data);
+        return { [keys]: clone(local.data[keys]) };
+      },
+      async set(entries) {
+        Object.keys(entries).forEach((key) => {
+          local.data[key] = clone(entries[key]);
+        });
+      },
+      async remove() {}
+    },
+    now: Date.now,
+    locks: null
+  });
+  await store.saveOfficialQuestion(question(), context());
+  await store.saveOfficialQuestion(
+    question({ stem: "总览第二题", number: 2 }),
+    context()
+  );
+  const { document: fresh, window: freshWindow } = createPageWithStorage(local);
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  fresh.querySelector('[data-view="practice"]').click();
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  assert.strictEqual(selectFirstChapter(fresh, freshWindow), true);
+  fresh.getElementById("practice-start").click();
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  const buttons = Array.from(
+    fresh.querySelectorAll("#practice-overview-grid .overview-number")
+  );
+  assert.strictEqual(buttons.length, 2);
+  assert.ok(buttons[0].classList.contains("is-current"));
+  assert.ok(buttons[1].classList.contains("is-unanswered"));
+  const input = Array.from(
+    fresh.querySelectorAll("#practice-question input")
+  ).find((item) => item.value === "A");
+  input.checked = true;
+  input.dispatchEvent(new freshWindow.Event("change", { bubbles: true }));
+  fresh.getElementById("practice-submit").click();
+  const updatedButtons = Array.from(
+    fresh.querySelectorAll("#practice-overview-grid .overview-number")
+  );
+  assert.ok(updatedButtons[0].classList.contains("is-correct"));
+  updatedButtons[1].click();
+  assert.match(
+    fresh.getElementById("practice-progress").textContent,
+    /2 \/ 2/
+  );
+});
+
+test("完整网页练习可上一题和下一题浏览", async () => {
+  const { local } = createPage();
+  const store = Storage.createStorage({
+    storage: {
+      async get(keys) {
+        if (keys === null) return clone(local.data);
+        return { [keys]: clone(local.data[keys]) };
+      },
+      async set(entries) {
+        Object.keys(entries).forEach((key) => {
+          local.data[key] = clone(entries[key]);
+        });
+      },
+      async remove() {}
+    },
+    now: Date.now,
+    locks: null
+  });
+  await store.saveOfficialQuestion(question(), context());
+  await store.saveOfficialQuestion(
+    question({ stem: "第二道浏览测试题", number: 2 }),
+    context()
+  );
+  const { document: fresh, window: freshWindow } = createPageWithStorage(local);
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  fresh.querySelector('[data-view="practice"]').click();
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  assert.strictEqual(selectFirstChapter(fresh, freshWindow), true);
+  fresh.getElementById("practice-start").click();
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.match(fresh.getElementById("practice-progress").textContent, /1 \/ 2/);
+  fresh.getElementById("practice-next").click();
+  assert.match(fresh.getElementById("practice-progress").textContent, /2 \/ 2/);
+  fresh.getElementById("practice-prev").click();
+  assert.match(fresh.getElementById("practice-progress").textContent, /1 \/ 2/);
+});
+
+test("练习总结可把错题加入独立错题本", async () => {
+  const { local } = createPage();
+  const store = Storage.createStorage({
+    storage: {
+      async get(keys) {
+        if (keys === null) return clone(local.data);
+        return { [keys]: clone(local.data[keys]) };
+      },
+      async set(entries) {
+        Object.keys(entries).forEach((key) => {
+          local.data[key] = clone(entries[key]);
+        });
+      },
+      async remove() {}
+    },
+    now: Date.now,
+    locks: null
+  });
+  await store.saveOfficialQuestion(question(), context());
+  const { document: fresh, window: freshWindow } = createPageWithStorage(local);
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  fresh.querySelector('[data-view="practice"]').click();
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  assert.strictEqual(selectFirstChapter(fresh, freshWindow), true);
+  fresh.getElementById("practice-start").click();
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  const wrongInput = Array.from(
+    fresh.querySelectorAll("#practice-question input")
+  ).find((item) => item.value === "B");
+  wrongInput.checked = true;
+  wrongInput.dispatchEvent(new freshWindow.Event("change", { bubbles: true }));
+  fresh.getElementById("practice-submit").click();
+  fresh.getElementById("practice-next").click();
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.strictEqual(
+    fresh.getElementById("practice-wrong-section").hidden,
+    false
+  );
+  fresh.getElementById("practice-add-wrong").click();
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  fresh.querySelector('[data-view="wrong"]').click();
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.match(
+    fresh.getElementById("wrong-list").textContent,
+    /完整网页测试题干/
+  );
+  fresh.getElementById("wrong-redo").click();
+  assert.strictEqual(
+    fresh.getElementById("practice-session").hidden,
+    false
+  );
+  assert.match(
+    fresh.getElementById("practice-progress").textContent,
+    /1 \/ 1/
   );
 });
 
