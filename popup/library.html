@@ -51,6 +51,8 @@
             <p class="content__meta" id="library-meta">尚未选择课程。</p>
           </div>
           <div class="content__tools">
+            <button class="secondary-button" id="import-word" type="button">导入 Word 题库</button>
+            <input id="word-file" type="file" accept=".docx" hidden />
             <select id="type-filter" class="select" aria-label="题型筛选">
               <option value="all">全部题型</option>
               <option value="single_choice">单选题</option>
@@ -60,6 +62,7 @@
             <button class="secondary-button" id="rebuild-index" type="button" hidden>重建索引</button>
           </div>
         </div>
+        <p class="hint" id="word-import-status" hidden></p>
         <div class="stats-row" id="library-stats"></div>
         <div class="question-list" id="full-question-list"></div>
       </section>
@@ -234,6 +237,7 @@
   <script src="practice.js"></script>
   <script src="practice-resume.js"></script>
   <script src="wrong-book.js"></script>
+  <script src="word-bank.js"></script>
   <script src="library.js"></script>
 </body>
 </html>

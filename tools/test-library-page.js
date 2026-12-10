@@ -293,6 +293,20 @@ test("侧栏按课程树展开当前课程章节", async () => {
     fresh.querySelectorAll("#course-list > .chapter-list").length,
     0
   );
+  group.querySelector(".course-button").click();
+  assert.strictEqual(
+    fresh.querySelectorAll("#course-list .chapter-list").length,
+    0
+  );
+  assert.ok(
+    fresh
+      .querySelector("#course-list .course-button")
+      .classList.contains("is-collapsed")
+  );
+  fresh.querySelector("#course-list .course-button").click();
+  assert.ok(
+    fresh.querySelector("#course-list .chapter-list .chapter-button")
+  );
 });
 
 test("完整网页支持课程合并题库跨章节练习", async () => {

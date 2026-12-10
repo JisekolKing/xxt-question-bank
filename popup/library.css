@@ -699,3 +699,7 @@ button { cursor: pointer; }
 .wrong-actions .select {
   height: 34px;
 }
+
+.course-button.is-collapsed::before {
+  content: "▸";
+}

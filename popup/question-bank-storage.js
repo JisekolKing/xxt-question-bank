@@ -1367,12 +1367,111 @@
       });
     }
 
+    /**
+     * 批量导入正式题目（Word 题库等）。按章节分片写入，最后只更新一次索引。
+     */
+    async function saveOfficialBatch(items) {
+      const storageErrorResult = ensureStorage();
+      if (storageErrorResult) return storageErrorResult;
+      return enqueue(async () => {
+        const source = Array.isArray(items) ? items : [];
+        const groups = new Map();
+        const skipped = [];
+        for (const item of source) {
+          const converted = Bank.toBankQuestion(
+            item && item.question,
+            (item && item.context) || {}
+          );
+          if (converted.plan.target !== "official" || !converted.question) {
+            skipped.push({
+              reason: converted.plan.reason,
+              question: item && item.question
+            });
+            continue;
+          }
+          const incoming = converted.question;
+          const key = chapterStorageKey(
+            incoming.courseKey,
+            incoming.chapterKey
+          );
+          if (!groups.has(key)) groups.set(key, []);
+          groups.get(key).push(incoming);
+        }
+
+        let added = 0;
+        let updated = 0;
+        const importedChapters = [];
+        try {
+          for (const [key, incomingList] of groups) {
+            const existing = await getKey(key);
+            const first = incomingList[0];
+            if (existing && existing.chapterKey !== first.chapterKey) {
+              skipped.push({
+                reason: "chapter_shard_mismatch",
+                chapterKey: first.chapterKey
+              });
+              continue;
+            }
+            let chapter = existing || {
+              ...chapterMetadata(first),
+              questions: {},
+              createdAt: now(),
+              updatedAt: now()
+            };
+            for (const incoming of incomingList) {
+              const result = Bank.upsertQuestion(chapter, incoming);
+              chapter = result.chapter;
+              if (result.action === "insert") added += 1;
+              else if (result.action === "update") updated += 1;
+              else {
+                skipped.push({
+                  reason: result.reason || "skipped",
+                  questionKey: incoming.questionKey
+                });
+              }
+            }
+            chapter = {
+              ...chapter,
+              ...chapterMetadata(first),
+              questions: chapter.questions,
+              createdAt: chapter.createdAt || now(),
+              updatedAt: now()
+            };
+            await setEntries({ [key]: chapter });
+            importedChapters.push({
+              courseKey: first.courseKey,
+              chapterKey: first.chapterKey,
+              chapterName: first.chapterName,
+              count: incomingList.length
+            });
+          }
+          const index = await refreshIndexFromAll();
+          return {
+            ok: true,
+            added,
+            updated,
+            skipped: skipped.length,
+            skippedReasons: skipped.slice(0, 20),
+            chapters: importedChapters,
+            index
+          };
+        } catch (error) {
+          return makeError(
+            "BATCH_SAVE_FAILED",
+            `批量保存失败：${String((error && error.message) || error)}`,
+            { dataSaved: importedChapters.length > 0 }
+          );
+        }
+      });
+    }
+
     const api = {
       SCHEMA_VERSION,
       INDEX_KEY,
       CHAPTER_PREFIX,
       PENDING_PREFIX,
       saveOfficialQuestion,
+      saveOfficialBatch,
       saveUnverifiedQuestion,
       savePendingQuestion,
       getCourses,

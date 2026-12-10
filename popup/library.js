@@ -18,6 +18,7 @@
     backup: null,
     wrongStore: null,
     wrong: [],
+    collapsedCourses: {},
     practice: {
       courses: [],
       chapters: [],
@@ -137,6 +138,142 @@
     );
   }
 
+  function wordHash(value) {
+    let hash = 0x811c9dc5;
+    const text = String(value || "");
+    for (let index = 0; index < text.length; index += 1) {
+      hash ^= text.charCodeAt(index);
+      hash = Math.imul(hash, 0x01000193);
+    }
+    return (hash >>> 0).toString(36);
+  }
+
+  function setWordImportStatus(text, warning) {
+    const status = byId("word-import-status");
+    if (!status) return;
+    status.hidden = !text;
+    status.textContent = text || "";
+    status.className = warning ? "hint library-warning" : "hint";
+  }
+
+  async function importWordFile(file) {
+    if (!file) return;
+    if (!globalThis.WordBank) {
+      setWordImportStatus("Word 解析模块未加载。", true);
+      return;
+    }
+    setWordImportStatus(`正在读取 ${file.name}…`);
+    try {
+      const buffer = await file.arrayBuffer();
+      const parsed = await globalThis.WordBank.parseDocx(buffer, {
+        filename: file.name
+      });
+      if (!parsed.ok) {
+        setWordImportStatus(parsed.error || "没有解析到题目。", true);
+        return;
+      }
+      const chapterLines = parsed.chapters
+        .map(
+          (chapter) =>
+            `${chapter.name}：${chapter.questions.length} 题`
+        )
+        .join("\n");
+      const warningText = parsed.warnings.length
+        ? `\n\n有 ${parsed.warnings.length} 处未完整解析，将跳过。`
+        : "";
+      const confirmed = window.confirm(
+        `题库名称：${parsed.courseName}\n` +
+          `共 ${parsed.total} 题，${parsed.chapters.length} 个章节\n\n` +
+          `${chapterLines}${warningText}\n\n确认导入本地题库？`
+      );
+      if (!confirmed) {
+        setWordImportStatus("已取消导入。");
+        return;
+      }
+      const hash = wordHash(parsed.courseName);
+      const courseId = `word_${hash}`;
+      const classId = "word";
+      const cpi = `word_${hash}`;
+      const items = [];
+      parsed.chapters.forEach((chapter) => {
+        const chapterId = `word_${wordHash(
+          `${parsed.courseName}\u0001${chapter.name}`
+        )}`;
+        chapter.questions.forEach((question) => {
+          items.push({
+            question: {
+              type: question.type,
+              number: question.number,
+              stem: question.stem,
+              stemTextStatus: "ok",
+              textStatus: "ok",
+              options: question.options,
+              answer: question.answer,
+              sourceTitle: parsed.courseName,
+              sourceUrl: "",
+              chapterId,
+              chapterIdSource: "word",
+              chapterIdStatus: "stable",
+              chapterLinkStatus: "direct",
+              chapterFrameStatus: "stable"
+            },
+            context: {
+              courseId,
+              classId,
+              cpi,
+              courseName: parsed.courseName,
+              chapterId,
+              chapterIdSource: "word",
+              chapterIdStatus: "stable",
+              chapterLinkStatus: "direct",
+              chapterName: chapter.name,
+              parentChapterName: parsed.courseName,
+              pageType: "word",
+              now: Date.now()
+            }
+          });
+        });
+      });
+      setWordImportStatus(`正在导入 ${items.length} 道题…`);
+      const result = await getStore().saveOfficialBatch(items);
+      if (!result.ok) {
+        setWordImportStatus(
+          result.error?.message || "Word 题库导入失败。",
+          true
+        );
+        return;
+      }
+      await refreshLibrary();
+      const course = state.courses.find(
+        (item) => item.courseName === parsed.courseName
+      );
+      if (course) {
+        state.selectedCourseKey = course.courseKey;
+        state.selectedChapterKey = "";
+        await loadChapters(course.courseKey);
+        const firstChapter = state.chapters.find(
+          (item) => item.chapterName === parsed.chapters[0].name
+        );
+        if (firstChapter) {
+          state.selectedChapterKey = firstChapter.chapterKey;
+          await loadQuestions(firstChapter.chapterKey);
+        }
+      }
+      setWordImportStatus(
+        `导入完成：${parsed.courseName} · 新增 ${result.added}，更新 ${result.updated}` +
+          (result.skipped ? `，跳过 ${result.skipped}` : "")
+      );
+    } catch (error) {
+      setWordImportStatus(
+        `Word 导入失败：${String((error && error.message) || error)}`,
+        true
+      );
+    } finally {
+      const input = byId("word-file");
+      if (input) input.value = "";
+    }
+  }
+
   function renderChapterButtons(container) {
     state.chapters.forEach((chapter) => {
       const button = el("button", "list-button chapter-button");
@@ -179,11 +316,17 @@
     state.courses.forEach((course) => {
       const group = el("div", "course-group");
       const button = el("button", "list-button course-button");
+      const selected = course.courseKey === state.selectedCourseKey;
+      const collapsed = selected && Boolean(state.collapsedCourses[course.courseKey]);
       button.type = "button";
-      button.classList.toggle(
-        "is-active",
-        course.courseKey === state.selectedCourseKey
-      );
+      button.classList.toggle("is-active", selected);
+      button.classList.toggle("is-collapsed", collapsed);
+      button.setAttribute("aria-expanded", String(selected && !collapsed));
+      button.title = selected
+        ? collapsed
+          ? "点击展开章节"
+          : "点击收起章节"
+        : "点击查看该课程";
       button.append(
         el("span", "course-button__name", text(course.courseName, "未命名课程"))
       );
@@ -197,16 +340,24 @@
         )
       );
       button.addEventListener("click", async () => {
+        if (course.courseKey === state.selectedCourseKey) {
+          state.collapsedCourses[course.courseKey] = !state.collapsedCourses[
+            course.courseKey
+          ];
+          renderCourseList();
+          return;
+        }
         state.selectedCourseKey = course.courseKey;
         state.selectedChapterKey = "";
         state.chapters = [];
         state.chapterError = "";
+        state.collapsedCourses[course.courseKey] = false;
         renderCourseList();
         await loadChapters(course.courseKey);
       });
       group.append(button);
 
-      if (course.courseKey === state.selectedCourseKey) {
+      if (selected && !collapsed) {
         const chapterList = el("div", "chapter-list");
         if (state.chapterError) {
           chapterList.append(el("p", "hint", state.chapterError));
@@ -1653,6 +1804,13 @@
       button.addEventListener("click", () => switchView(button.dataset.view));
     });
     byId("refresh-library").addEventListener("click", refreshLibrary);
+    byId("import-word").addEventListener("click", () => {
+      byId("word-file").click();
+    });
+    byId("word-file").addEventListener("change", () => {
+      const file = byId("word-file").files?.[0];
+      if (file) importWordFile(file);
+    });
     byId("rebuild-index").addEventListener("click", rebuildIndex);
     byId("question-search").addEventListener("input", renderQuestions);
     byId("type-filter").addEventListener("change", renderQuestions);
