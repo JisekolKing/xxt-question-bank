@@ -91,6 +91,49 @@
       : null;
   }
 
+  function normalizeContentText(value) {
+    return String(value == null ? "" : value)
+      .replace(/\u00a0/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  /**
+   * 跨章节去重使用的“题目内容指纹”。
+   * 只包含题型、题干、选项，不包含课程/章节/题目 ID。
+   */
+  function questionContentSignature(question) {
+    if (
+      !question ||
+      question.textStatus !== "ok" ||
+      typeof question.stem !== "string"
+    ) {
+      return null;
+    }
+    const stem = normalizeContentText(question.stem);
+    const options = Array.isArray(question.options) ? question.options : [];
+    if (!stem || options.length < 2) {
+      return null;
+    }
+    const optionParts = options.map((option) => {
+      if (!option || option.text == null) return null;
+      return (
+        normalizeContentText(option.label).toUpperCase() +
+        "=" +
+        normalizeContentText(option.text)
+      );
+    });
+    if (optionParts.some((part) => !part)) return null;
+    const optionText = optionParts.join("\u0003");
+    const type =
+      question.type === "multiple_choice"
+        ? "multiple_choice"
+        : question.type === "judgment"
+        ? "judgment"
+        : "single_choice";
+    return `${type}\u0001${stem}\u0002${optionText}`;
+  }
+
   function createStorage(options) {
     const opts = options || {};
     const storage = opts.storage || getDefaultStorage();
@@ -103,6 +146,34 @@
         ? opts.now
         : () => (Number.isFinite(opts.now) ? opts.now : Date.now());
     let writeQueue = Promise.resolve();
+    const contentCache = new Map();
+    const MAX_CONTENT_CACHE = 16;
+
+    function invalidateContentCache(courseKey) {
+      if (courseKey) {
+        contentCache.delete(courseKey);
+      } else {
+        contentCache.clear();
+      }
+    }
+
+    if (
+      root.chrome &&
+      root.chrome.storage &&
+      root.chrome.storage.onChanged &&
+      typeof root.chrome.storage.onChanged.addListener === "function"
+    ) {
+      root.chrome.storage.onChanged.addListener((changes, areaName) => {
+        if (areaName !== "local" || !changes) return;
+        if (
+          Object.keys(changes).some(
+            (key) => key.startsWith(CHAPTER_PREFIX) || key === INDEX_KEY
+          )
+        ) {
+          invalidateContentCache();
+        }
+      });
+    }
 
     function getConcurrencyInfo() {
       const webLocks = Boolean(
@@ -187,6 +258,7 @@
     async function setEntries(entries) {
       try {
         await storage.set(entries);
+        invalidateContentCache();
       } catch (error) {
         throw storageError("写入存储", error);
       }
@@ -195,6 +267,7 @@
     async function removeKeys(keys) {
       try {
         await storage.remove(keys);
+        invalidateContentCache();
       } catch (error) {
         throw storageError("删除存储", error);
       }
@@ -285,6 +358,197 @@
     async function readIndex() {
       const all = await getAll();
       return parseIndex(all);
+    }
+
+    async function updateIndexForChapter(chapter) {
+      if (!chapter || !chapter.courseKey || !chapter.chapterKey) {
+        return refreshIndexFromAll();
+      }
+      const index = await readIndex();
+      if (!index) {
+        return refreshIndexFromAll();
+      }
+      const course = index.courses[chapter.courseKey] || {
+        courseKey: chapter.courseKey,
+        courseId: chapter.courseId || null,
+        classId: chapter.classId || null,
+        cpi: chapter.cpi || null,
+        courseName: chapter.courseName || null,
+        updatedAt: 0,
+        chapters: {}
+      };
+      course.courseId = chapter.courseId || course.courseId || null;
+      course.classId = chapter.classId || course.classId || null;
+      course.cpi = chapter.cpi || course.cpi || null;
+      course.courseName = chapter.courseName || course.courseName || null;
+      course.updatedAt = Math.max(course.updatedAt || 0, chapter.updatedAt || 0);
+      const questionCount = Object.keys(chapter.questions || {}).length;
+      if (questionCount > 0) {
+        course.chapters[chapter.chapterKey] = {
+          chapterKey: chapter.chapterKey,
+          chapterId: chapter.chapterId || null,
+          chapterIdSource: chapter.chapterIdSource || null,
+          chapterIdStatus: chapter.chapterIdStatus || "missing",
+          chapterName: chapter.chapterName || null,
+          parentChapterName: chapter.parentChapterName || null,
+          questionCount,
+          updatedAt: chapter.updatedAt || 0
+        };
+        index.courses[chapter.courseKey] = course;
+      } else if (course.chapters) {
+        delete course.chapters[chapter.chapterKey];
+        if (Object.keys(course.chapters).length === 0) {
+          delete index.courses[chapter.courseKey];
+        } else {
+          index.courses[chapter.courseKey] = course;
+        }
+      }
+      index.updatedAt = now();
+      await setEntries({ [INDEX_KEY]: index });
+      return index;
+    }
+
+    async function buildCourseContentGroups(courseKey) {
+      if (contentCache.has(courseKey)) {
+        return contentCache.get(courseKey);
+      }
+      const all = await getAll();
+      const index = parseIndex(all) || buildIndexFromAll(all);
+      const course = index && index.courses && index.courses[courseKey];
+      const map = new Map();
+      if (course && course.chapters) {
+        for (const chapterKey of Object.keys(course.chapters)) {
+          const shard = all[chapterStorageKey(courseKey, chapterKey)];
+          const questions =
+            shard && shard.questions && typeof shard.questions === "object"
+              ? shard.questions
+              : {};
+          for (const question of Object.values(questions)) {
+            const signature = questionContentSignature(question);
+            if (!signature) continue;
+            if (!map.has(signature)) map.set(signature, []);
+            map.get(signature).push({
+              chapterKey,
+              chapterName: shard.chapterName || chapterKey,
+              questionKey: question.questionKey,
+              question
+            });
+          }
+        }
+      }
+      if (contentCache.size >= MAX_CONTENT_CACHE) {
+        const oldest = contentCache.keys().next().value;
+        if (oldest !== undefined) contentCache.delete(oldest);
+      }
+      contentCache.set(courseKey, map);
+      return map;
+    }
+
+    async function findDuplicateGroups(items) {
+      const storageErrorResult = ensureStorage();
+      if (storageErrorResult) return storageErrorResult;
+      return enqueue(async () => {
+        const source = Array.isArray(items) ? items : [];
+        const converted = [];
+        const invalid = [];
+        for (let index = 0; index < source.length; index += 1) {
+          const item = source[index] || {};
+          const result = Bank.toBankQuestion(item.question, item.context || {});
+          if (result.plan.target !== "official" || !result.question) {
+            invalid.push({ index, reason: result.plan.reason });
+            continue;
+          }
+          const signature = questionContentSignature(result.question);
+          if (!signature) continue;
+          converted.push({
+            index,
+            signature,
+            question: result.question
+          });
+        }
+        const existingByCourse = new Map();
+        for (const item of converted) {
+          if (!existingByCourse.has(item.question.courseKey)) {
+            existingByCourse.set(
+              item.question.courseKey,
+              await buildCourseContentGroups(item.question.courseKey)
+            );
+          }
+        }
+        const buckets = new Map();
+        for (const item of converted) {
+          const courseKey = item.question.courseKey;
+          const bucketKey = `${courseKey}\u0001${item.signature}`;
+          if (!buckets.has(bucketKey)) {
+            const existing =
+              existingByCourse.get(courseKey)?.get(item.signature) || [];
+            buckets.set(bucketKey, {
+              id: bucketKey,
+              courseKey,
+              signature: item.signature,
+              existing,
+              incoming: []
+            });
+          }
+          buckets.get(bucketKey).incoming.push({
+            index: item.index,
+            chapterKey: item.question.chapterKey,
+            chapterName: item.question.chapterName,
+            questionKey: item.question.questionKey,
+            question: item.question
+          });
+        }
+        const groups = [];
+        for (const bucket of buckets.values()) {
+          const { existing, incoming } = bucket;
+          let needsReview = false;
+          if (existing.length > 1) {
+            needsReview = true;
+          } else if (existing.length === 1) {
+            needsReview = incoming.some(
+              (item) =>
+                item.chapterKey !== existing[0].chapterKey ||
+                item.questionKey !== existing[0].questionKey
+            );
+          } else if (incoming.length > 1) {
+            const targets = new Set(
+              incoming.map(
+                (item) => `${item.chapterKey}\u0001${item.questionKey}`
+              )
+            );
+            needsReview = targets.size > 1;
+          }
+          if (!needsReview) continue;
+          groups.push({
+            id: bucket.id,
+            courseKey: bucket.courseKey,
+            signature: bucket.signature,
+            stem: incoming[0]?.question?.stem || "",
+            existing: existing.map((item) => ({
+              chapterKey: item.chapterKey,
+              chapterName: item.chapterName,
+              questionKey: item.questionKey,
+              question: item.question
+            })),
+            incoming: incoming.map((item) => ({
+              index: item.index,
+              chapterKey: item.chapterKey,
+              chapterName: item.chapterName,
+              questionKey: item.questionKey,
+              question: item.question
+            }))
+          });
+        }
+        groups.sort(
+          (a, b) =>
+            (a.incoming[0]?.index ?? 0) - (b.incoming[0]?.index ?? 0)
+        );
+        return {
+          ok: true,
+          groups,
+          invalid: invalid.length
+        };
+      });
     }
 
     async function findChapterStorage(all, chapterKey) {
@@ -494,7 +758,7 @@
 
         let index;
         try {
-          index = await refreshIndexFromAll();
+          index = await updateIndexForChapter(chapter);
         } catch (error) {
           return makeError(
             "INDEX_WRITE_FAILED",
@@ -502,6 +766,7 @@
             { dataSaved: true, questionKey: incoming.questionKey }
           );
         }
+        invalidateContentCache(incoming.courseKey);
 
         return {
           ok: true,
@@ -623,24 +888,61 @@
       }
     }
 
+    async function readCourseIndexName(course) {
+      const courseId = normalizeId(course && course.courseId);
+      const classId = normalizeId(course && course.classId);
+      if (!courseId || !classId) {
+        return "";
+      }
+      const cpi = normalizeId(course && course.cpi);
+      const key =
+        "courseIndex:" +
+        encodeURIComponent(courseId) +
+        ":" +
+        encodeURIComponent(classId) +
+        ":" +
+        encodeURIComponent(cpi);
+      try {
+        const stored = await storage.get(key);
+        const record = stored && stored[key];
+        return record && typeof record.courseName === "string"
+          ? record.courseName.trim()
+          : "";
+      } catch (error) {
+        return "";
+      }
+    }
+
     async function getCourses() {
       const storageErrorResult = ensureStorage();
       if (storageErrorResult) return storageErrorResult;
       const indexResult = await ensureIndexForRead();
       if (!indexResult.ok) return indexResult;
       const index = indexResult.index;
+      const courses = await Promise.all(
+        Object.values(index.courses).map(async (course) => {
+          let courseName = course.courseName || null;
+          if (!courseName) {
+            const fallbackName = await readCourseIndexName(course);
+            if (fallbackName) {
+              courseName = fallbackName;
+            }
+          }
+          return {
+            courseKey: course.courseKey,
+            courseId: course.courseId || null,
+            classId: course.classId || null,
+            cpi: course.cpi || null,
+            courseName,
+            updatedAt: course.updatedAt || 0,
+            chapterCount: Object.keys(course.chapters || {}).length
+          };
+        })
+      );
       return {
         ok: true,
         indexRecovered: indexResult.recovered,
-        courses: Object.values(index.courses).map((course) => ({
-          courseKey: course.courseKey,
-          courseId: course.courseId || null,
-          classId: course.classId || null,
-          cpi: course.cpi || null,
-          courseName: course.courseName || null,
-          updatedAt: course.updatedAt || 0,
-          chapterCount: Object.keys(course.chapters || {}).length
-        }))
+        courses
       };
     }
 
@@ -1377,13 +1679,21 @@
         const source = Array.isArray(items) ? items : [];
         const groups = new Map();
         const skipped = [];
-        for (const item of source) {
+        const results = new Array(source.length);
+        for (let index = 0; index < source.length; index += 1) {
+          const item = source[index];
           const converted = Bank.toBankQuestion(
             item && item.question,
             (item && item.context) || {}
           );
           if (converted.plan.target !== "official" || !converted.question) {
+            results[index] = {
+              ok: false,
+              action: "skip",
+              reason: converted.plan.reason
+            };
             skipped.push({
+              index,
               reason: converted.plan.reason,
               question: item && item.question
             });
@@ -1395,41 +1705,76 @@
             incoming.chapterKey
           );
           if (!groups.has(key)) groups.set(key, []);
-          groups.get(key).push(incoming);
+          groups.get(key).push({ incoming, index });
         }
 
         let added = 0;
         let updated = 0;
         const importedChapters = [];
         try {
-          for (const [key, incomingList] of groups) {
+          for (const [key, entries] of groups) {
             const existing = await getKey(key);
-            const first = incomingList[0];
+            const first = entries[0].incoming;
             if (existing && existing.chapterKey !== first.chapterKey) {
-              skipped.push({
-                reason: "chapter_shard_mismatch",
-                chapterKey: first.chapterKey
-              });
+              for (const entry of entries) {
+                results[entry.index] = {
+                  ok: false,
+                  action: "skip",
+                  reason: "chapter_shard_mismatch"
+                };
+                skipped.push({
+                  index: entry.index,
+                  reason: "chapter_shard_mismatch",
+                  chapterKey: first.chapterKey
+                });
+              }
               continue;
             }
+            let changed = false;
             let chapter = existing || {
               ...chapterMetadata(first),
               questions: {},
               createdAt: now(),
               updatedAt: now()
             };
-            for (const incoming of incomingList) {
+            for (const entry of entries) {
+              const incoming = entry.incoming;
               const result = Bank.upsertQuestion(chapter, incoming);
               chapter = result.chapter;
-              if (result.action === "insert") added += 1;
-              else if (result.action === "update") updated += 1;
-              else {
+              if (result.action === "insert") {
+                added += 1;
+                changed = true;
+                results[entry.index] = {
+                  ok: true,
+                  action: "insert",
+                  questionKey: incoming.questionKey,
+                  courseKey: incoming.courseKey,
+                  chapterKey: incoming.chapterKey
+                };
+              } else if (result.action === "update") {
+                updated += 1;
+                changed = true;
+                results[entry.index] = {
+                  ok: true,
+                  action: "update",
+                  questionKey: incoming.questionKey,
+                  courseKey: incoming.courseKey,
+                  chapterKey: incoming.chapterKey
+                };
+              } else {
+                results[entry.index] = {
+                  ok: false,
+                  action: "skip",
+                  reason: result.reason || "skipped"
+                };
                 skipped.push({
+                  index: entry.index,
                   reason: result.reason || "skipped",
                   questionKey: incoming.questionKey
                 });
               }
             }
+            if (!changed) continue;
             chapter = {
               ...chapter,
               ...chapterMetadata(first),
@@ -1442,24 +1787,337 @@
               courseKey: first.courseKey,
               chapterKey: first.chapterKey,
               chapterName: first.chapterName,
-              count: incomingList.length
+              count: entries.length
             });
           }
-          const index = await refreshIndexFromAll();
-          return {
-            ok: true,
-            added,
-            updated,
-            skipped: skipped.length,
-            skippedReasons: skipped.slice(0, 20),
-            chapters: importedChapters,
-            index
-          };
         } catch (error) {
           return makeError(
             "BATCH_SAVE_FAILED",
             `批量保存失败：${String((error && error.message) || error)}`,
-            { dataSaved: importedChapters.length > 0 }
+            { dataSaved: importedChapters.length > 0, results }
+          );
+        }
+        let index;
+        try {
+          index = await refreshIndexFromAll();
+        } catch (error) {
+          return makeError(
+            "INDEX_WRITE_FAILED",
+            "题目已批量写入，但索引更新失败",
+            { dataSaved: true, results }
+          );
+        }
+        invalidateContentCache();
+        return {
+          ok: true,
+          added,
+          updated,
+          skipped: skipped.length,
+          skippedReasons: skipped.slice(0, 20),
+          chapters: importedChapters,
+          results,
+          index,
+          indexUpdated: true
+        };
+      });
+    }
+
+    async function savePendingBatch(items) {
+      const storageErrorResult = ensureStorage();
+      if (storageErrorResult) return storageErrorResult;
+      return enqueue(async () => {
+        const source = Array.isArray(items) ? items : [];
+        const groups = new Map();
+        const skipped = [];
+        const results = new Array(source.length);
+        for (let index = 0; index < source.length; index += 1) {
+          const item = source[index];
+          const converted = Bank.toBankQuestion(
+            item && item.question,
+            (item && item.context) || {}
+          );
+          if (converted.plan.target !== "pending" || !converted.question) {
+            results[index] = {
+              ok: false,
+              action: "skip",
+              reason: converted.plan.reason
+            };
+            skipped.push({
+              index,
+              reason: converted.plan.reason
+            });
+            continue;
+          }
+          const incoming = converted.question;
+          const key = pendingStorageKey(
+            incoming.courseKey,
+            incoming.chapterKey
+          );
+          if (!groups.has(key)) groups.set(key, []);
+          groups.get(key).push({ incoming, index });
+        }
+        let added = 0;
+        let updated = 0;
+        const importedChapters = [];
+        try {
+          for (const [key, entries] of groups) {
+            const existing = await getKey(key);
+            const first = entries[0].incoming;
+            let changed = false;
+            let chapter = existing || {
+              ...pendingMetadata(first),
+              questions: {},
+              createdAt: now(),
+              updatedAt: now()
+            };
+            for (const entry of entries) {
+              const incoming = entry.incoming;
+              const merged = mergePending(chapter, incoming);
+              if (merged.action === "insert") added += 1;
+              else if (merged.action === "update") updated += 1;
+              else {
+                results[entry.index] = {
+                  ok: false,
+                  action: merged.action,
+                  reason: merged.reason
+                };
+                skipped.push({
+                  index: entry.index,
+                  reason: merged.reason || "skipped",
+                  questionKey: incoming.questionKey
+                });
+                continue;
+              }
+              chapter.questions = merged.questions;
+              results[entry.index] = {
+                ok: true,
+                action: merged.action,
+                questionKey: incoming.questionKey,
+                courseKey: incoming.courseKey,
+                chapterKey: incoming.chapterKey
+              };
+              changed = true;
+            }
+            if (!changed) continue;
+            chapter = {
+              ...chapter,
+              ...pendingMetadata(first),
+              questions: chapter.questions,
+              createdAt: chapter.createdAt || now(),
+              updatedAt: now()
+            };
+            await setEntries({ [key]: chapter });
+            importedChapters.push({
+              courseKey: first.courseKey,
+              chapterKey: first.chapterKey,
+              chapterName: first.chapterName,
+              count: entries.length
+            });
+          }
+        } catch (error) {
+          return makeError(
+            "BATCH_PENDING_SAVE_FAILED",
+            `批量保存待确认题目失败：${String(
+              (error && error.message) || error
+            )}`,
+            { dataSaved: importedChapters.length > 0, results }
+          );
+        }
+        let index;
+        try {
+          index = await refreshIndexFromAll();
+        } catch (error) {
+          return makeError(
+            "INDEX_WRITE_FAILED",
+            "待确认题目已批量写入，但索引更新失败",
+            { dataSaved: true, results }
+          );
+        }
+        return {
+          ok: true,
+          added,
+          updated,
+          skipped: skipped.length,
+          skippedReasons: skipped.slice(0, 20),
+          chapters: importedChapters,
+          results,
+          index,
+          indexUpdated: true
+        };
+      });
+    }
+
+    async function deleteQuestions(items) {
+      const storageErrorResult = ensureStorage();
+      if (storageErrorResult) return storageErrorResult;
+      return enqueue(async () => {
+        const source = Array.isArray(items) ? items : [];
+        const results = new Array(source.length);
+        const all = await getAll();
+        const changed = new Map();
+        let removed = 0;
+        for (let index = 0; index < source.length; index += 1) {
+          const item = source[index] || {};
+          let key = item.courseKey && item.chapterKey
+            ? chapterStorageKey(item.courseKey, item.chapterKey)
+            : await findChapterStorage(all, item.chapterKey);
+          if (!key) {
+            results[index] = { ok: false, reason: "not_found" };
+            continue;
+          }
+          const chapter = changed.get(key) || all[key];
+          if (!chapter || !chapter.questions) {
+            results[index] = { ok: false, reason: "not_found" };
+            continue;
+          }
+          if (!chapter.questions[item.questionKey]) {
+            results[index] = { ok: false, reason: "not_found" };
+            continue;
+          }
+          if (!changed.has(key)) {
+            changed.set(key, {
+              ...chapter,
+              questions: { ...chapter.questions },
+              updatedAt: now()
+            });
+          }
+          delete changed.get(key).questions[item.questionKey];
+          results[index] = {
+            ok: true,
+            deleted: true,
+            questionKey: item.questionKey,
+            chapterKey: item.chapterKey,
+            storageKey: key
+          };
+          removed += 1;
+        }
+        const updates = {};
+        const removals = [];
+        for (const [key, chapter] of changed) {
+          if (Object.keys(chapter.questions || {}).length === 0) {
+            removals.push(key);
+          } else {
+            updates[key] = chapter;
+          }
+        }
+        if (Object.keys(updates).length > 0) await setEntries(updates);
+        if (removals.length > 0) await removeKeys(removals);
+        let index;
+        try {
+          index = await refreshIndexFromAll();
+        } catch (error) {
+          return makeError(
+            "INDEX_WRITE_FAILED",
+            "题目已批量删除，但索引更新失败",
+            { dataSaved: true, results }
+          );
+        }
+        invalidateContentCache();
+        return {
+          ok: true,
+          removed,
+          results,
+          index,
+          indexUpdated: true
+        };
+      });
+    }
+
+    async function dedupeAllCourses() {
+      const storageErrorResult = ensureStorage();
+      if (storageErrorResult) return storageErrorResult;
+      return enqueue(async () => {
+        let all;
+        try {
+          all = await getAll();
+        } catch (error) {
+          return error;
+        }
+        const shardKeys = Object.keys(all).filter((key) =>
+          isStorageKey(key, CHAPTER_PREFIX)
+        );
+        const shards = new Map();
+        const groups = new Map();
+        for (const key of shardKeys) {
+          const source = all[key];
+          if (!source || typeof source !== "object") continue;
+          const shard = clone(source);
+          shards.set(key, shard);
+          const questions =
+            shard.questions && typeof shard.questions === "object"
+              ? shard.questions
+              : {};
+          for (const question of Object.values(questions)) {
+            const signature = questionContentSignature(question);
+            if (!signature || !shard.courseKey) continue;
+            const groupKey = `${shard.courseKey}\u0000${signature}`;
+            if (!groups.has(groupKey)) groups.set(groupKey, []);
+            groups.get(groupKey).push({
+              key,
+              shard,
+              chapterKey: shard.chapterKey,
+              chapterName: shard.chapterName,
+              questionKey: question.questionKey,
+              createdAt: Number(question.createdAt) || 0
+            });
+          }
+        }
+        let removed = 0;
+        let duplicateGroups = 0;
+        const changed = new Set();
+        const emptied = new Set();
+        for (const records of groups.values()) {
+          if (records.length < 2) continue;
+          duplicateGroups += 1;
+          records.sort(
+            (a, b) =>
+              a.createdAt - b.createdAt ||
+              String(a.chapterKey).localeCompare(String(b.chapterKey)) ||
+              String(a.questionKey).localeCompare(String(b.questionKey))
+          );
+          for (const duplicate of records.slice(1)) {
+            if (duplicate.shard.questions[duplicate.questionKey]) {
+              delete duplicate.shard.questions[duplicate.questionKey];
+              duplicate.shard.updatedAt = now();
+              changed.add(duplicate.key);
+              removed += 1;
+            }
+          }
+        }
+        for (const key of changed) {
+          const shard = shards.get(key);
+          if (!shard.questions || Object.keys(shard.questions).length === 0) {
+            emptied.add(key);
+          }
+        }
+        try {
+          const updates = {};
+          for (const key of changed) {
+            if (!emptied.has(key)) updates[key] = shards.get(key);
+          }
+          if (Object.keys(updates).length > 0) {
+            await setEntries(updates);
+          }
+          if (emptied.size > 0) {
+            await removeKeys(Array.from(emptied));
+          }
+        } catch (error) {
+          return error;
+        }
+        try {
+          const index = await refreshIndexFromAll();
+          return {
+            ok: true,
+            removed,
+            duplicateGroups,
+            chaptersRemoved: emptied.size,
+            index
+          };
+        } catch (error) {
+          return makeError(
+            "INDEX_WRITE_FAILED",
+            "重复题已清理，但索引更新失败",
+            { dataSaved: true, removed, duplicateGroups }
           );
         }
       });
@@ -1470,8 +2128,13 @@
       INDEX_KEY,
       CHAPTER_PREFIX,
       PENDING_PREFIX,
+      questionContentSignature,
+      findDuplicateGroups,
       saveOfficialQuestion,
       saveOfficialBatch,
+      savePendingBatch,
+      deleteQuestions,
+      dedupeAllCourses,
       saveUnverifiedQuestion,
       savePendingQuestion,
       getCourses,

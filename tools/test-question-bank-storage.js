@@ -182,6 +182,25 @@ test("正式题目保存和读取", async () => {
   assert.strictEqual(single.source, "official");
 });
 
+test("课程名为空时从 courseIndex 回填", async () => {
+  const mock = createMock();
+  const store = createStore(mock);
+  await store.saveOfficialQuestion(question({ course: null }), context());
+  mock.data["courseIndex:266489679:789012:345678"] = {
+    courseName: "药理学",
+    courseId: "266489679",
+    classId: "789012",
+    cpi: "345678",
+    updatedAt: now(),
+    source: "coursePage"
+  };
+
+  const courses = await store.getCourses();
+  assert.strictEqual(courses.ok, true);
+  assert.strictEqual(courses.courses.length, 1);
+  assert.strictEqual(courses.courses[0].courseName, "药理学");
+});
+
 test("合并读取同一课程全部章节题目", async () => {
   const mock = createMock();
   const store = createStore(mock);
@@ -635,7 +654,8 @@ test("同 questionKey 不同章节查询时不会盲目返回", async () => {
     question({
       chapterId: "curOther",
       chapterName: "另一章",
-      chapterLinkStatus: "direct"
+      chapterLinkStatus: "direct",
+      stem: "另一章的不同题干"
     }),
     context()
   );
@@ -732,6 +752,233 @@ test("保存不会修改传入的原始题目对象", async () => {
 
   await store.saveOfficialQuestion(input, context());
   assert.strictEqual(JSON.stringify(input), before);
+});
+
+test("批量保存 45 道题只更新一次索引", async () => {
+  const mock = createMock();
+  let indexWrites = 0;
+  const originalSet = mock.set.bind(mock);
+  mock.set = async (entries) => {
+    if (entries && entries[INDEX_KEY_NAME]) indexWrites += 1;
+    return originalSet(entries);
+  };
+  const store = createStore(mock);
+  const items = Array.from({ length: 45 }, (_, index) => ({
+    question: question({
+      number: index + 1,
+      stem: `批量保存题干 ${index + 1}`
+    }),
+    context: context()
+  }));
+  const result = await store.saveOfficialBatch(items);
+  assert.strictEqual(result.ok, true);
+  assert.strictEqual(result.added, 45);
+  assert.strictEqual(indexWrites, 1);
+  assert.strictEqual(result.results.length, 45);
+  assert.strictEqual(result.results.every((item) => item.ok), true);
+});
+
+test("批量删除题目只更新一次索引", async () => {
+  const mock = createMock();
+  let indexWrites = 0;
+  const originalSet = mock.set.bind(mock);
+  mock.set = async (entries) => {
+    if (entries && entries[INDEX_KEY_NAME]) indexWrites += 1;
+    return originalSet(entries);
+  };
+  const store = createStore(mock);
+  const first = await store.saveOfficialQuestion(
+    question({ stem: "批量删除题目 A" }),
+    context()
+  );
+  const second = await store.saveOfficialQuestion(
+    question({ stem: "批量删除题目 B", number: 2 }),
+    context()
+  );
+  const third = await store.saveOfficialQuestion(
+    question({ stem: "批量删除题目 C", number: 3 }),
+    context()
+  );
+  assert.strictEqual(first.ok && second.ok && third.ok, true);
+  indexWrites = 0;
+  const deleted = await store.deleteQuestions([
+    { questionKey: first.questionKey, chapterKey: first.chapterKey },
+    { questionKey: second.questionKey, chapterKey: second.chapterKey }
+  ]);
+  assert.strictEqual(deleted.ok, true);
+  assert.strictEqual(deleted.removed, 2);
+  assert.strictEqual(indexWrites, 1);
+  const remaining = await store.getQuestions(first.chapterKey);
+  assert.strictEqual(remaining.questions.length, 1);
+  assert.strictEqual(remaining.questions[0].questionKey, third.questionKey);
+});
+
+test("重复检测缓存命中，并在写入后失效", async () => {
+  const mock = createMock();
+  let getCount = 0;
+  const originalGet = mock.get.bind(mock);
+  mock.get = async (...args) => {
+    getCount += 1;
+    return originalGet(...args);
+  };
+  const store = createStore(mock);
+  await store.saveOfficialQuestion(question(), context());
+  const item = {
+    question: question({
+      chapterId: "curCacheOther",
+      chapterName: "缓存章节",
+      chapter: "缓存章节"
+    }),
+    context: context()
+  };
+  const first = await store.findDuplicateGroups([item]);
+  assert.strictEqual(first.ok, true);
+  const used = getCount;
+  const second = await store.findDuplicateGroups([item]);
+  assert.strictEqual(second.ok, true);
+  assert.strictEqual(getCount, used);
+  await store.saveOfficialQuestion(
+    question({ stem: "缓存失效新题" }),
+    context()
+  );
+  const before = getCount;
+  await store.findDuplicateGroups([item]);
+  assert.ok(getCount > before);
+});
+
+test("批量保存待确认题目只更新一次索引", async () => {
+  const mock = createMock();
+  let indexWrites = 0;
+  const originalSet = mock.set.bind(mock);
+  mock.set = async (entries) => {
+    if (entries && entries[INDEX_KEY_NAME]) indexWrites += 1;
+    return originalSet(entries);
+  };
+  const store = createStore(mock);
+  const items = [
+    {
+      question: question({
+        chapterLinkStatus: "cross_frame",
+        stem: "待确认批量 A"
+      }),
+      context: context()
+    },
+    {
+      question: question({
+        chapterLinkStatus: "cross_frame",
+        stem: "待确认批量 B",
+        number: 2
+      }),
+      context: context()
+    }
+  ];
+  const result = await store.savePendingBatch(items);
+  assert.strictEqual(result.ok, true);
+  assert.strictEqual(result.added, 2);
+  assert.strictEqual(indexWrites, 1);
+});
+
+test("保存重复题只提示重复，不自动删除或跳过", async () => {
+  const store = createStore(createMock());
+  const first = await store.saveOfficialQuestion(question(), context());
+  assert.strictEqual(first.action, "insert");
+
+  const duplicateQuestion = question({
+    chapterId: "curDuplicate",
+    chapterName: "重复章节",
+    chapter: "重复章节",
+    chapterLinkStatus: "direct"
+  });
+  const items = [{ question: duplicateQuestion, context: context() }];
+  const detection = await store.findDuplicateGroups(items);
+  assert.strictEqual(detection.ok, true);
+  assert.strictEqual(detection.groups.length, 1);
+  assert.strictEqual(detection.groups[0].existing.length, 1);
+  assert.strictEqual(detection.groups[0].incoming.length, 1);
+
+  const duplicate = await store.saveOfficialQuestion(
+    duplicateQuestion,
+    context()
+  );
+  assert.strictEqual(duplicate.ok, true);
+  assert.strictEqual(duplicate.action, "insert");
+
+  const chapters = await store.getChapters(first.courseKey);
+  assert.strictEqual(chapters.chapters.length, 2);
+  const stats = await store.getStorageStats();
+  assert.strictEqual(stats.stats.questionCount, 2);
+});
+
+test("同一章节更新不会产生重复提示", async () => {
+  const store = createStore(createMock());
+  const first = await store.saveOfficialQuestion(question(), context());
+  const detection = await store.findDuplicateGroups([
+    { question: question(), context: context() }
+  ]);
+  assert.strictEqual(detection.ok, true);
+  assert.strictEqual(detection.groups.length, 0);
+  assert.strictEqual(first.action, "insert");
+});
+
+test("批量导入不自动去重并返回重复组", async () => {
+  const store = createStore(createMock());
+  const items = [
+    {
+      question: question({ chapterId: "curBatchA", chapterName: "章节A" }),
+      context: context()
+    },
+    {
+      question: question({ chapterId: "curBatchB", chapterName: "章节B" }),
+      context: context()
+    }
+  ];
+  const detection = await store.findDuplicateGroups(items);
+  assert.strictEqual(detection.ok, true);
+  assert.strictEqual(detection.groups.length, 1);
+  assert.strictEqual(detection.groups[0].existing.length, 0);
+  assert.strictEqual(detection.groups[0].incoming.length, 2);
+
+  const result = await store.saveOfficialBatch(items);
+  assert.strictEqual(result.ok, true);
+  assert.strictEqual(result.added, 2);
+  assert.strictEqual(result.skipped, 0);
+  assert.strictEqual(result.chapters.length, 2);
+  const stats = await store.getStorageStats();
+  assert.strictEqual(stats.stats.questionCount, 2);
+});
+
+test("清理历史重复题时同一课程只保留最早一道", async () => {
+  const mock = createMock();
+  const store = createStore(mock);
+  const first = await store.saveOfficialQuestion(question(), context());
+  const second = await store.saveOfficialQuestion(
+    question({
+      chapterId: "curSecond",
+      chapterName: "第二章",
+      chapter: "第二章",
+      stem: "第二章的不同题目"
+    }),
+    context()
+  );
+  const firstShardKey = `questionBank:v1:chapter:${first.courseKey}:${first.chapterKey}`;
+  const secondShardKey = `questionBank:v1:chapter:${second.courseKey}:${second.chapterKey}`;
+  const duplicate = clone(mock.data[firstShardKey].questions[first.questionKey]);
+  duplicate.createdAt = (Number(duplicate.createdAt) || 0) + 1000;
+  duplicate.questionKey = "q_manual_duplicate";
+  mock.data[secondShardKey].questions[duplicate.questionKey] = duplicate;
+
+  const result = await store.dedupeAllCourses();
+  assert.strictEqual(result.ok, true);
+  assert.strictEqual(result.removed, 1);
+  assert.strictEqual(result.duplicateGroups, 1);
+  const firstQuestions = await store.getQuestions(first.chapterKey);
+  assert.strictEqual(firstQuestions.questions.length, 1);
+  const secondQuestions = await store.getQuestions(second.chapterKey);
+  assert.strictEqual(secondQuestions.questions.length, 1);
+  assert.strictEqual(secondQuestions.questions[0].questionKey, second.questionKey);
+  const again = await store.dedupeAllCourses();
+  assert.strictEqual(again.ok, true);
+  assert.strictEqual(again.removed, 0);
 });
 
 (async () => {

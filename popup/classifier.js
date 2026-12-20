@@ -23,6 +23,7 @@
     chapterQuiz: "章节测验",
     practice: "随堂练习",
     homework: "课程作业",
+    examPreview: "整卷预览",
     other: "其他学习通页面",
     notChaoxing: "非学习通页面",
     unknown: "无法识别"
@@ -43,6 +44,11 @@
     "学习通官网",
     "首页",
     "主页",
+    "返回上一级",
+    "返回课程",
+    "上一级",
+    "上一页",
+    "任务",
     "课程",
     "课程主页",
     "课程首页",
@@ -60,6 +66,12 @@
     "随堂练习",
     "作业",
     "考试",
+    "整卷预览",
+    "考试预览",
+    "模拟测试",
+    "模拟测试（不计入总评）",
+    "内存使用量",
+    "内存使用",
     "课程作业",
     "资料",
     "讨论",
@@ -112,6 +124,33 @@
         parsed.searchParams.get("workId") ||
         parsed.searchParams.get("workid") ||
         null;
+      const params = new Map();
+      parsed.searchParams.forEach((value, key) => {
+        params.set(key.toLowerCase(), value);
+      });
+      const deepParams = new Map();
+      const backUrl = parsed.searchParams.get("qbankbackurl");
+      if (backUrl) {
+        try {
+          const back = new URL(backUrl, parsed.origin);
+          back.searchParams.forEach((value, key) => {
+            deepParams.set(key.toLowerCase(), value);
+          });
+        } catch (error) {
+          // 忽略无法解析的返回地址，不影响主页面识别。
+        }
+      }
+      const examRelationId =
+        params.get("examrelationid") ||
+        params.get("examid") ||
+        deepParams.get("examid") ||
+        null;
+      const examRelationAnswerId =
+        params.get("examrelationanswerid") ||
+        params.get("examanswerid") ||
+        deepParams.get("examanswerid") ||
+        params.get("id") ||
+        null;
       return {
         ok: true,
         href: parsed.href,
@@ -120,6 +159,8 @@
         path: parsed.pathname.toLowerCase(),
         search: parsed.search.toLowerCase(),
         workId,
+        examRelationId,
+        examRelationAnswerId,
         isChaoxing: isChaoxingHost(parsed.hostname)
       };
     } catch (error) {
@@ -191,6 +232,9 @@
     if (/[<>]/.test(name)) {
       return null;
     }
+    if (/^\d+(?:\.\d+)?\s*(?:MB|GB|KB|B)$/i.test(name)) {
+      return null;
+    }
     if (!/[\u4e00-\u9fa5A-Za-z]/.test(name)) {
       return null;
     }
@@ -237,14 +281,16 @@
       chapterStudy: 0,
       chapterQuiz: 0,
       practice: 0,
-      homework: 0
+      homework: 0,
+      examPreview: 0
     };
     const evidence = {
       courseHome: [],
       chapterStudy: [],
       chapterQuiz: [],
       practice: [],
-      homework: []
+      homework: [],
+      examPreview: []
     };
     const generalEvidence = [];
     let examLike = false;
@@ -341,11 +387,58 @@
       );
     }
 
-    if (/(\/practice\/|\/quick\/|\/inclass\/|\/activity\/)/.test(path)) {
+    if (
+      /(\/practice\/|\/quick\/|\/inclass\/|\/activity\/|\/page\/quiz\/|\/quizstudentquestion)/.test(
+        path
+      )
+    ) {
       addScore("practice", 4, "网址包含练习相关路径");
     }
 
-    if (/(\/exam\/|\/examtask\/)/.test(path)) {
+    const practiceFrame = frames.find((frame) => {
+      const frameUrl = analyzeUrl(frame && frame.url);
+      return (
+        frameUrl.ok &&
+        /(\/practice\/|\/quick\/|\/inclass\/|\/activity\/|\/page\/quiz\/|\/quizstudentquestion)/.test(
+          frameUrl.path
+        )
+      );
+    });
+    if (practiceFrame) {
+      addScore("practice", 4, "子页面包含随堂练习路径");
+    }
+
+    const mockPaperText = [normalize(tabTitle)]
+      .concat(
+        frames.flatMap((frame) =>
+          Array.isArray(frame && frame.headings)
+            ? frame.headings.map((heading) => normalize(heading && heading.text))
+            : []
+        )
+      )
+      .join(" ");
+    const mockExamPage =
+      /模拟测试|不计入总评/.test(mockPaperText) &&
+      /\/exam\/test\//i.test(path);
+    const examReviewPage =
+      /\/exam-ans\/exam\/test\/reVersionPaperMarkContentNew(?:\/|$)/i.test(path);
+
+    if (
+      /\/exam\/preview(?:\/|$)/i.test(path) ||
+      mockExamPage ||
+      examReviewPage
+    ) {
+      addScore(
+        "examPreview",
+        10,
+        examReviewPage
+          ? "考试详情查看页"
+          : mockExamPage
+          ? "模拟测试详情页"
+          : "网址包含整卷预览路径"
+      );
+      generalEvidence.push("检测到整卷预览/模拟测试页面，按已展示题目读取");
+    } else if (/(\/exam\/|\/examtask\/)/.test(path)) {
       examLike = true;
       generalEvidence.push("网址包含考试相关路径");
     }
@@ -541,13 +634,23 @@
       name.length >= 6 &&
       !/^(?:作业|测验|测试|考试|练习|答案|解析|题库)$/.test(name);
     const trustedTiku = trusted && /^题库\s*\d/.test(name);
-    if (!trustedTiku && !trustedCatalogTitle && PAGE_NAME_PATTERN.test(name)) {
+    const trustedPracticeTitle =
+      trusted && /^随堂练习(?:\s|$)/.test(name);
+    if (
+      !trustedTiku &&
+      !trustedCatalogTitle &&
+      !trustedPracticeTitle &&
+      PAGE_NAME_PATTERN.test(name)
+    ) {
       return null;
     }
     if (courseName && name === courseName) {
       return null;
     }
     if (/[<>]/.test(name)) {
+      return null;
+    }
+    if (/^\d+(?:\.\d+)?\s*(?:MB|GB|KB|B)$/i.test(name)) {
       return null;
     }
     if (!/[\u4e00-\u9fa5A-Za-z]/.test(name)) {
@@ -686,6 +789,25 @@
       });
     }
 
+    if (!hasCatalogChapter) {
+      frames.forEach((frame) => {
+        const info = frame && frame.practiceInfo;
+        if (!info || !info.activeId) return;
+        const practiceChapter = sanitizeChapterName(
+          info.chapterName || info.title || "随堂练习",
+          courseName,
+          { trusted: true }
+        );
+        if (!practiceChapter) return;
+        addCandidate(practiceChapter, 4, "随堂练习", null, {
+          chapterId: "practice_" + String(info.activeId).replace(/[^\w-]/g, ""),
+          chapterIdSource: "practice",
+          chapterIdStatus: "stable",
+          frameId: frame.frameId
+        });
+      });
+    }
+
     const titles = [];
     frames.forEach((frame) => {
       const title = normalize(frame && frame.title);
@@ -733,7 +855,8 @@
       (candidate) =>
         candidate.chapterId &&
         (candidate.source === "课程目录" ||
-          candidate.source === "作业标题")
+          candidate.source === "作业标题" ||
+          candidate.source === "随堂练习")
     );
     const catalogIds = new Set(
       catalogCandidates.map((candidate) => candidate.chapterId)
@@ -851,11 +974,29 @@
 
     const detection = detectPageType(urlInfo, frames, data.title);
     const course = detectCourseName(data.title, frames, detection.pageType);
-    const chapter = detectChapterName(
+    let chapter = detectChapterName(
       frames,
       course.name,
       urlInfo.workId
     );
+
+    if (detection.pageType === "examPreview") {
+      const previewTitle = frames
+        .flatMap((frame) => (Array.isArray(frame.headings) ? frame.headings : []))
+        .map((heading) => normalize(heading && heading.text))
+        .find((title) => /模拟测试|整卷预览|考试预览/.test(title));
+      const examId = urlInfo.examRelationId || urlInfo.examRelationAnswerId;
+      chapter = {
+        name: previewTitle || "模拟测试",
+        source: "整卷预览",
+        parentName: null,
+        chapterId: examId ? `exam_${examId}` : null,
+        chapterIdSource: examId ? "exam_preview" : null,
+        chapterIdStatus: examId ? "stable" : "missing",
+        chapterFrameId: 0,
+        chapterFrameStatus: "stable"
+      };
+    }
 
 
     return {

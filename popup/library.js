@@ -12,6 +12,9 @@
     questions: [],
     selectedCourseKey: "",
     selectedChapterKey: "",
+    questionPage: 1,
+    questionPageSize: 50,
+    searchTimer: null,
     pending: [],
     pendingTargetCourse: "",
     pendingTargetChapters: [],
@@ -234,14 +237,53 @@
           });
         });
       });
-      setWordImportStatus(`正在导入 ${items.length} 道题…`);
-      const result = await getStore().saveOfficialBatch(items);
+      const store = getStore();
+      const duplicateResult = await store.findDuplicateGroups(items);
+      if (!duplicateResult.ok) {
+        setWordImportStatus(
+          duplicateResult.error?.message || "重复题检查失败。",
+          true
+        );
+        return;
+      }
+      let saveItems = items;
+      let replaces = [];
+      if (duplicateResult.groups.length > 0) {
+        if (!globalThis.DuplicateReview) {
+          setWordImportStatus("重复题选择弹窗未加载。", true);
+          return;
+        }
+        setWordImportStatus(
+          `检测到 ${duplicateResult.groups.length} 组重复题目，请选择处理方式…`
+        );
+        const decisions = await globalThis.DuplicateReview.open(
+          duplicateResult.groups
+        );
+        if (!decisions) {
+          setWordImportStatus("已取消导入。");
+          return;
+        }
+        const decisionPlan = globalThis.DuplicateReview.apply(
+          items,
+          duplicateResult.groups,
+          decisions
+        );
+        saveItems = decisionPlan.items;
+        replaces = decisionPlan.deletes;
+      }
+      setWordImportStatus(`正在导入 ${saveItems.length} 道题…`);
+      const result = await store.saveOfficialBatch(saveItems);
       if (!result.ok) {
         setWordImportStatus(
           result.error?.message || "Word 题库导入失败。",
           true
         );
         return;
+      }
+      let replacedCount = 0;
+      if (replaces.length > 0) {
+        const deleted = await store.deleteQuestions(replaces);
+        if (deleted.ok) replacedCount = deleted.removed || 0;
       }
       await refreshLibrary();
       const course = state.courses.find(
@@ -259,8 +301,12 @@
           await loadQuestions(firstChapter.chapterKey);
         }
       }
+      const skippedByUser =
+        items.length - saveItems.length;
       setWordImportStatus(
         `导入完成：${parsed.courseName} · 新增 ${result.added}，更新 ${result.updated}` +
+          (skippedByUser ? `，用户跳过新题 ${skippedByUser}` : "") +
+          (replacedCount ? `，替换删除原题 ${replacedCount}` : "") +
           (result.skipped ? `，跳过 ${result.skipped}` : "")
       );
     } catch (error) {
@@ -304,6 +350,35 @@
       });
       container.append(button);
     });
+  }
+
+  async function dedupeLibrary() {
+    if (
+      !window.confirm(
+        "将清理同一课程不同章节中的重复题，只保留最早保存的一道。是否继续？"
+      )
+    ) {
+      return;
+    }
+    setStatus("正在清理重复题…");
+    try {
+      const result = await getStore().dedupeAllCourses();
+      if (!result.ok) {
+        setStatus(`清理失败：${result.error.code} - ${result.error.message}`);
+        toast(`清理失败：${result.error.message}`, true);
+        return;
+      }
+      await refreshLibrary();
+      setStatus(
+        `重复题清理完成：移除 ${result.removed} 道，涉及 ${result.duplicateGroups} 组，删除空章节 ${result.chaptersRemoved} 个。`
+      );
+      toast(
+        `清理完成：移除 ${result.removed} 道重复题，保留每道题最早保存的一份。`
+      );
+    } catch (error) {
+      setStatus(`清理失败：${error.message}`);
+      toast(`清理失败：${error.message}`, true);
+    }
   }
 
   function renderCourseList() {
@@ -418,6 +493,7 @@
       return;
     }
     state.questions = result.questions || [];
+    state.questionPage = 1;
     const chapter = state.chapters.find(
       (item) => item.chapterKey === chapterKey
     );
@@ -474,7 +550,9 @@
 
     const list = byId("full-question-list");
     list.textContent = "";
+    const pagination = byId("question-pagination");
     if (!questions.length) {
+      pagination.hidden = true;
       list.append(
         el(
           "p",
@@ -484,7 +562,35 @@
       );
       return;
     }
-    questions.forEach((question) => list.append(renderQuestionCard(question)));
+    const pageSize = state.questionPageSize || 50;
+    const totalPages = Math.max(1, Math.ceil(questions.length / pageSize));
+    state.questionPage = Math.min(
+      totalPages,
+      Math.max(1, state.questionPage || 1)
+    );
+    const start = (state.questionPage - 1) * pageSize;
+    const pageQuestions = questions.slice(start, start + pageSize);
+    byId("question-page-info").textContent =
+      `第 ${state.questionPage} / ${totalPages} 页`;
+    byId("question-page-total").textContent =
+      `共 ${questions.length} 题 · 每页 ${pageSize} 题`;
+    byId("question-prev").disabled = state.questionPage <= 1;
+    byId("question-next").disabled = state.questionPage >= totalPages;
+    pagination.hidden = false;
+    pageQuestions.forEach((question) =>
+      list.append(renderQuestionCard(question))
+    );
+  }
+
+  function scheduleSearchRender() {
+    if (state.searchTimer) {
+      clearTimeout(state.searchTimer);
+    }
+    state.searchTimer = setTimeout(() => {
+      state.searchTimer = null;
+      state.questionPage = 1;
+      renderQuestions();
+    }, 250);
   }
 
   function renderQuestionCard(question, options) {
@@ -1686,27 +1792,85 @@
         correctStatus: correct.status || observation.correctStatus
       }
     };
-    const saved = await store.saveOfficialQuestion(raw, {
+    const saveContext = {
       courseId: course.courseId,
       classId: course.classId,
       cpi: course.cpi,
       pageType: "manual_confirmation",
       now: Date.now()
-    });
-    if (!saved.ok) {
-      toast(`${saved.error.code}：${saved.error.message}；原记录保留。`, true);
+    };
+    const items = [{ question: raw, context: saveContext }];
+    let itemsToSave = items;
+    let duplicateDeletes = [];
+    const duplicateResult = await store.findDuplicateGroups(items);
+    if (!duplicateResult.ok) {
+      toast(
+        `${duplicateResult.error?.code || "DUPLICATE_CHECK_FAILED"}：${
+          duplicateResult.error?.message || "重复题检查失败"
+        }`,
+        true
+      );
       return;
+    }
+    if (duplicateResult.groups.length > 0) {
+      if (!globalThis.DuplicateReview) {
+        toast("重复题选择弹窗未加载。", true);
+        return;
+      }
+      const decisions = await globalThis.DuplicateReview.open(
+        duplicateResult.groups
+      );
+      if (!decisions) {
+        toast("已取消确认。", true);
+        return;
+      }
+      const decisionPlan = globalThis.DuplicateReview.apply(
+        items,
+        duplicateResult.groups,
+        decisions
+      );
+      itemsToSave = decisionPlan.items;
+      duplicateDeletes = decisionPlan.deletes;
+    }
+    if (itemsToSave.length === 0) {
+      await store.deletePendingQuestion(
+        question.questionKey,
+        question.chapterKey
+      );
+      toast("已保留原题，未保存新题。");
+      await loadPending();
+      await refreshLibrary();
+      return;
+    }
+    const saved = await store.saveOfficialBatch(itemsToSave);
+    if (!saved.ok) {
+      toast(
+        `${saved.error.code}：${saved.error.message}；原记录保留。`,
+        true
+      );
+      return;
+    }
+    let replacedCount = 0;
+    if (duplicateDeletes.length > 0) {
+      const deleted = await store.deleteQuestions(duplicateDeletes);
+      if (deleted.ok) replacedCount = deleted.removed || 0;
     }
     const removed = await store.deletePendingQuestion(
       question.questionKey,
       question.chapterKey
     );
+    const savedQuestion = itemsToSave[0].question;
+    const added = saved.added || 0;
+    const updated = saved.updated || 0;
     toast(
-      removed.ok ? "已正式入库。" : "已入库，但 pending 未删除。",
+      (removed.ok ? "已正式入库。" : "已入库，但 pending 未删除。") +
+        (added + updated ? ` 新增/更新 ${added + updated} 道。` : "") +
+        (replacedCount ? ` 替换删除原题 ${replacedCount} 道。` : ""),
       !removed.ok
     );
     await loadPending();
     await refreshLibrary();
+    return savedQuestion;
   }
 
   /* ---------- backup ---------- */
@@ -1807,13 +1971,27 @@
     byId("import-word").addEventListener("click", () => {
       byId("word-file").click();
     });
+    byId("dedupe-library").addEventListener("click", () => {
+      dedupeLibrary();
+    });
     byId("word-file").addEventListener("change", () => {
       const file = byId("word-file").files?.[0];
       if (file) importWordFile(file);
     });
     byId("rebuild-index").addEventListener("click", rebuildIndex);
-    byId("question-search").addEventListener("input", renderQuestions);
-    byId("type-filter").addEventListener("change", renderQuestions);
+    byId("question-search").addEventListener("input", scheduleSearchRender);
+    byId("type-filter").addEventListener("change", () => {
+      state.questionPage = 1;
+      renderQuestions();
+    });
+    byId("question-prev").addEventListener("click", () => {
+      state.questionPage = Math.max(1, state.questionPage - 1);
+      renderQuestions();
+    });
+    byId("question-next").addEventListener("click", () => {
+      state.questionPage += 1;
+      renderQuestions();
+    });
     byId("practice-course").addEventListener("change", () =>
       loadPracticeChapters(byId("practice-course").value)
     );

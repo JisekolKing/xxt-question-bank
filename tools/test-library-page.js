@@ -260,7 +260,66 @@ test("搜索可以过滤完整网页题目", async () => {
   search.dispatchEvent(new freshWindow.Event("input", { bubbles: true }));
   assert.match(
     fresh.getElementById("full-question-list").textContent,
+    /完整网页测试题干/
+  );
+  await new Promise((resolve) => setTimeout(resolve, 320));
+  assert.match(
+    fresh.getElementById("full-question-list").textContent,
     /没有符合筛选条件/
+  );
+});
+
+test("题库题目列表按 50 题分页", async () => {
+  const { local } = createPage();
+  const store = Storage.createStorage({
+    storage: {
+      async get(keys) {
+        if (keys === null) return clone(local.data);
+        return { [keys]: clone(local.data[keys]) };
+      },
+      async set(entries) {
+        Object.keys(entries).forEach((key) => {
+          local.data[key] = clone(entries[key]);
+        });
+      },
+      async remove() {}
+    },
+    now: Date.now,
+    locks: null
+  });
+  await store.saveOfficialBatch(
+    Array.from({ length: 60 }, (_, index) => ({
+      question: question({
+        number: index + 1,
+        stem: `分页题目 ${index + 1}`
+      }),
+      context: context()
+    }))
+  );
+  const { document: fresh } = createPageWithStorage(local);
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.strictEqual(
+    fresh.querySelectorAll("#full-question-list .question-card").length,
+    50
+  );
+  assert.match(
+    fresh.getElementById("question-page-info").textContent,
+    /第 1 \/ 2 页/
+  );
+  fresh.getElementById("question-next").click();
+  assert.strictEqual(
+    fresh.querySelectorAll("#full-question-list .question-card").length,
+    10
+  );
+  assert.match(
+    fresh.getElementById("question-page-info").textContent,
+    /第 2 \/ 2 页/
+  );
+  assert.strictEqual(fresh.getElementById("question-next").disabled, true);
+  fresh.getElementById("question-prev").click();
+  assert.match(
+    fresh.getElementById("question-page-info").textContent,
+    /第 1 \/ 2 页/
   );
 });
 

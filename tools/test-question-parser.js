@@ -865,7 +865,7 @@ test("答案页样本二：只有我的答案和分数，正确答案必须为 n
   assert.strictEqual(multiple.answer.correctText, null);
 
   const judgment = result.questions[3];
-  assert.strictEqual(judgment.answer.user, "对");
+  assert.strictEqual(judgment.answer.user, "A");
   assert.strictEqual(judgment.answer.correct, null);
   assert.strictEqual(judgment.answer.result, "unknown");
   assert.strictEqual(judgment.answer.score, 20);
@@ -924,7 +924,7 @@ test("答案页多选题 AD 与判断题选项不会串题", () => {
     firstJudgment.options.map((option) => option.text),
     ["对", "错"]
   );
-  assert.strictEqual(firstJudgment.answer.user, "对");
+  assert.strictEqual(firstJudgment.answer.user, "A");
   assert.notStrictEqual(firstJudgment.answer.user, "AD");
 });
 
@@ -1134,6 +1134,155 @@ test("无批改标记时按题型比较答案", () => {
   assert.strictEqual(noCorrect.answer.correct, null);
   assert.strictEqual(noCorrect.answer.result, "unknown");
   assert.strictEqual(noCorrect.answer.correctStatus, "not_visible");
+});
+
+test("随堂练习 .question-item 可读取题干、选项和答案", () => {
+  const data = parse(`
+    <div class="question-item">
+      <p class="question-name">1. <span class="grey-text">[单选题]</span>
+        <span class="html-content-box"><p>随堂练习题干</p></span>
+      </p>
+      <ul class="answer-list">
+        <li>A. <span class="html-content-box"><p>选项甲</p></span></li>
+        <li>B. <span class="html-content-box"><p>选项乙</p></span></li>
+      </ul>
+      <div class="person-answer">
+        <p class="pn-txt"><span class="pn-label">我的答案：</span><span class="pn-val">A</span><span class="all-right"></span></p>
+        <p class="pn-txt2"><span class="pn-label">正确答案：</span><span class="pn-val">A</span></p>
+        <span class="score-txt"><i>2</i>积分</span>
+      </div>
+    </div>
+  `);
+  assert.strictEqual(data.questions.length, 1);
+  const question = data.questions[0];
+  assert.strictEqual(question.type, "single_choice");
+  assert.strictEqual(question.stem, "随堂练习题干");
+  assert.strictEqual(question.options.length, 2);
+  assert.strictEqual(question.options[0].text, "选项甲");
+  assert.strictEqual(question.answer.user, "A");
+  assert.strictEqual(question.answer.correct, "A");
+  assert.strictEqual(question.answer.result, "correct");
+  assert.strictEqual(question.answer.score, 2);
+});
+
+test("整卷预览 .questionLi：check_answer 只作为我的答案", () => {
+  const data = parse(`
+    <div class="questionLi singleQuesId" data="885414676">
+      <h3 class="mark_name colorDeep">
+        <div class="qnoRow">
+          <span class="qnoText">1.
+            <span class="colorShallow">(A1, 0.5 分)</span>
+          </span>
+          <span class="asFlagBtn"><span class="lb">标记</span></span>
+        </div>
+        <div><p>预览测试题干</p></div>
+      </h3>
+      <form>
+        <input type="hidden" name="typeName885414676" value="A1">
+        <div class="stem_answer">
+          <div class="answerBg">
+            <span data="E" class="num_option">A</span>
+            <div class="answer_p"><p>预览选项A</p></div>
+          </div>
+          <div class="answerBg">
+            <span data="C" class="num_option">B</span>
+            <div class="answer_p"><p>预览选项B</p></div>
+          </div>
+          <div class="answerBg">
+            <span data="A" class="num_option">C</span>
+            <div class="answer_p"><p>预览选项C</p></div>
+          </div>
+          <div class="answerBg">
+            <span data="B" class="num_option">D</span>
+            <div class="answer_p"><p>预览选项D</p></div>
+          </div>
+          <div class="answerBg">
+            <span data="D" class="num_option check_answer">E</span>
+            <div class="answer_p"><p>预览选项E</p></div>
+          </div>
+        </div>
+      </form>
+    </div>
+  `);
+  assert.strictEqual(data.questions.length, 1);
+  const question = data.questions[0];
+  assert.strictEqual(question.type, "single_choice");
+  assert.strictEqual(question.stem, "预览测试题干");
+  assert.strictEqual(question.options.length, 5);
+  assert.strictEqual(question.options[4].label, "E");
+  assert.strictEqual(question.options[4].text, "预览选项E");
+  assert.strictEqual(question.answer.user, "E");
+  assert.strictEqual(question.answer.userText, "预览选项E");
+  assert.strictEqual(question.answer.correct, null);
+  assert.strictEqual(question.answer.correctStatus, "not_visible");
+});
+
+test("作业详情判断题：我的答案“错”转换为选项 B", () => {
+  const data = parse(`
+    <div class="questionLi singleQuesId">
+      <h3 class="mark_name colorDeep">
+        3. <span class="colorShallow">(判断题)</span>
+        <span class="qtContent workTextWrap">判断题题干</span>
+      </h3>
+      <ul class="mark_letter colorDeep qtDetail">
+        <li tabindex="0">A. 对</li>
+        <li tabindex="0">B. 错</li>
+      </ul>
+      <div class="mark_answer">
+        <div class="mark_key clearfix">
+          <span><i>我的答案:</i><span class="stuAnswerContent">错</span></span>
+        </div>
+        <div class="mark_score">
+          <div class="totalScore"><i>20</i>分</div>
+        </div>
+      </div>
+    </div>
+  `);
+  assert.strictEqual(data.questions.length, 1);
+  const question = data.questions[0];
+  assert.strictEqual(question.type, "judgment");
+  assert.deepStrictEqual(
+    question.options.map((option) => [option.label, option.text]),
+    [["A", "对"], ["B", "错"]]
+  );
+  assert.strictEqual(question.answer.user, "B");
+  assert.strictEqual(question.answer.userText, "错");
+  assert.strictEqual(question.answer.correct, null);
+  assert.strictEqual(question.answer.correctStatus, "not_visible");
+  assert.strictEqual(question.answer.score, 20);
+});
+
+test("模拟测试详情：A1 标签和 mark_letter 结构", () => {
+  const data = parse(`
+    <div class="questionLi singleQuesId">
+      <h3 class="mark_name colorDeep">
+        <div class="qnoRow">1. <span class="colorShallow">(A1, 0.5 分)</span></div>
+        <span class="qtContent"><p>模拟测试题干</p></span>
+      </h3>
+      <ul class="mark_letter colorDeep qtDetail">
+        <li tabindex="0" role="option">A. 甲的答案</li>
+        <li tabindex="0" role="option">B. 乙的答案</li>
+        <li tabindex="0" role="option">C. 丙的答案</li>
+        <li tabindex="0" role="option">D. 丁的答案</li>
+        <li tabindex="0" role="option">E. 戊的答案</li>
+      </ul>
+      <div class="mark_answer">
+        <div class="mark_key clearfix">
+          <span><i>我的答案:</i><span class="stuAnswerContent">E</span></span>
+        </div>
+      </div>
+    </div>
+  `);
+  assert.strictEqual(data.questions.length, 1);
+  const question = data.questions[0];
+  assert.strictEqual(question.type, "single_choice");
+  assert.strictEqual(question.stem, "模拟测试题干");
+  assert.strictEqual(question.options.length, 5);
+  assert.strictEqual(question.options[4].label, "E");
+  assert.strictEqual(question.options[4].text, "戊的答案");
+  assert.strictEqual(question.answer.user, "E");
+  assert.strictEqual(question.answer.userText, "戊的答案");
+  assert.strictEqual(question.answer.correct, null);
 });
 
 console.log("");

@@ -490,7 +490,11 @@ test("同名章节多个匹配时不自动选定", async () => {
     context()
   );
   await store.saveOfficialQuestion(
-    question({ chapterId: "curB", chapterName: "同名章节" }),
+    question({
+      chapterId: "curB",
+      chapterName: "同名章节",
+      stem: "同名章节的第二道不同题目"
+    }),
     context()
   );
   await store.savePendingQuestion(

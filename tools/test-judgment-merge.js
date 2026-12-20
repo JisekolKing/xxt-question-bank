@@ -155,7 +155,7 @@ test("judgment 进入 buildQuestion() 和最终列表", () => {
 
   assert.ok(question);
   assert.strictEqual(question.type, "judgment");
-  assert.strictEqual(question.answer.user, "对");
+  assert.strictEqual(question.answer.user, "A");
   assert.strictEqual(question.answer.correct, null);
   assert.strictEqual(question.answer.result, "unknown");
   assert.strictEqual(question.answer.score, 20);
@@ -173,7 +173,7 @@ test("未公布正确答案时卡片显示未展示，且不推测答案", () =>
 
   assert.match(text, /判断题/);
   assert.match(text, /我的答案/);
-  assert.match(text, /我的答案对/);
+  assert.match(text, /我的答案A（对）/);
   assert.match(text, /正确答案/);
   assert.match(text, /正确答案未展示/);
   assert.match(text, /答题结果/);

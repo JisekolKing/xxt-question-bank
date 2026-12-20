@@ -30,7 +30,7 @@ globalThis.extractSingleChoiceQuestions = function extractSingleChoiceQuestions(
   const settings = config || {};
   const requireVisible = settings.requireVisible !== false;
   const maxQuestions =
-    Number(settings.maxQuestions) > 0 ? Number(settings.maxQuestions) : 100;
+    Number(settings.maxQuestions) > 0 ? Number(settings.maxQuestions) : 300;
 
   const QUESTION_SELECTORS = [
     ".TiMu",
@@ -48,6 +48,7 @@ globalThis.extractSingleChoiceQuestions = function extractSingleChoiceQuestions(
   ];
 
   const STEM_SELECTORS = [
+    ".question-name",
     ".Zy_TItle",
     ".fl.clearfix",
     "h3.mark_name p",
@@ -121,7 +122,11 @@ globalThis.extractSingleChoiceQuestions = function extractSingleChoiceQuestions(
     ".CorrectOrNot",
     ".myAnswer",
     ".correctAnswer",
-    ".scoreNum"
+    ".scoreNum",
+    ".person-answer",
+    ".pn-txt",
+    ".pn-txt2",
+    ".score-txt"
   ];
 
   const OPTION_TEXT_SELECTOR =
@@ -387,6 +392,27 @@ globalThis.extractSingleChoiceQuestions = function extractSingleChoiceQuestions(
     return Number.isFinite(value) ? value : null;
   }
 
+  function extractExamPreviewAnswerInfo(container) {
+    if (!container) {
+      return null;
+    }
+    const checked = Array.from(
+      container.querySelectorAll(".stem_answer .check_answer, .answerBg .check_answer")
+    )
+      .map((node) => normalize(node.textContent))
+      .filter(Boolean);
+    if (checked.length === 0) {
+      return null;
+    }
+    return {
+      user: checked.join(""),
+      correct: null,
+      result: "unknown",
+      score: null,
+      correctStatus: "not_visible"
+    };
+  }
+
   function extractAnswerInfo(container) {
     if (!container) {
       return null;
@@ -524,6 +550,75 @@ globalThis.extractSingleChoiceQuestions = function extractSingleChoiceQuestions(
       score: readAnswerScore(scoreNode),
       correctStatus: correct ? "visible" : "not_visible"
     };
+  }
+
+  function extractPracticeAnswerInfo(container, questionType) {
+    if (!container) {
+      return null;
+    }
+    const answerBlock = container.querySelector(".person-answer");
+    if (!answerBlock || !isAnswerNodeVisible(answerBlock, container)) {
+      return null;
+    }
+    const userNode =
+      answerBlock.querySelector(".pn-txt .pn-val") ||
+      answerBlock.querySelector(".pn-txt");
+    const correctNode =
+      answerBlock.querySelector(".pn-txt2 .pn-val") ||
+      answerBlock.querySelector(".pn-txt2");
+    const user = cleanAnswerText(readAnswerText(userNode));
+    const correct = cleanAnswerText(readAnswerText(correctNode));
+    let result = compareChapterAnswers(questionType, user, correct);
+    if (answerBlock.querySelector(".all-right")) {
+      result = "correct";
+    }
+    return {
+      user,
+      correct,
+      result,
+      score: readAnswerScore(answerBlock.querySelector(".score-txt")),
+      correctStatus: correct ? "visible" : "not_visible"
+    };
+  }
+
+  function normalizeAnswerValue(value, options) {
+    const raw = typeof value === "string" ? value.trim() : "";
+    if (!raw) {
+      return "";
+    }
+    const compact = normalize(raw).replace(/\s+/g, "");
+    if (/^[A-Za-z]+$/.test(compact)) {
+      return compact;
+    }
+
+    const optionList = Array.isArray(options) ? options : [];
+    const exact = optionList.find(
+      (option) =>
+        normalize(option && option.text).replace(/\s+/g, "") === compact
+    );
+    if (exact) {
+      return String(exact.label || "").toUpperCase();
+    }
+
+    const lower = compact.toLowerCase();
+    const trueWords = ["对", "正确", "是", "√", "✓", "true"];
+    const falseWords = ["错", "错误", "否", "×", "✗", "false"];
+    let words = null;
+    if (trueWords.includes(lower)) {
+      words = trueWords;
+    } else if (falseWords.includes(lower)) {
+      words = falseWords;
+    }
+    if (!words) {
+      return "";
+    }
+    const matched = optionList.find((option) => {
+      const optionText = normalize(option && option.text)
+        .replace(/\s+/g, "")
+        .toLowerCase();
+      return words.includes(optionText);
+    });
+    return matched ? String(matched.label || "").toUpperCase() : "";
   }
 
   function mapAnswerToOptionText(value, options) {
@@ -983,6 +1078,16 @@ globalThis.extractSingleChoiceQuestions = function extractSingleChoiceQuestions(
   }
 
   function detectTypeFromText(text) {
+    const code = normalize(text).replace(/\s+/g, "").toUpperCase();
+    if (/^(?:A[1-4]|A3\/A4|B[1-2]|C)$/.test(code)) {
+      return "single";
+    }
+    if (/[（(](?:A[1-4]|A3\/A4|B[1-2])[,，]/.test(code)) {
+      return "single";
+    }
+    if (/^(?:X|X[1-2])$/.test(code)) {
+      return "multiple";
+    }
     if (/(多选题|多项选择题|不定项选择题)/.test(text)) {
       return "multiple";
     }
@@ -1007,6 +1112,15 @@ globalThis.extractSingleChoiceQuestions = function extractSingleChoiceQuestions(
     const typenameKind = detectTypeFromText(typename);
     if (typenameKind) {
       return typenameKind;
+    }
+
+    // 整卷预览/A1-A4/B1 题型的题目类型保存在隐藏字段里。
+    const hiddenTypeName = normalize(
+      container.querySelector('input[name^="typeName"]')?.value || ""
+    );
+    const hiddenTypeKind = detectTypeFromText(hiddenTypeName);
+    if (hiddenTypeKind) {
+      return hiddenTypeKind;
     }
 
     const labels = collectTypeLabels(container).join(" ");
@@ -1128,6 +1242,14 @@ globalThis.extractSingleChoiceQuestions = function extractSingleChoiceQuestions(
     const node = item.querySelector(".num_option, .num_option_dx");
     if (!node) {
       return "";
+    }
+
+    // 整卷预览中 data 属性是答案编码，不是选项字母；优先读取可见字母。
+    const visibleText = readText(node);
+    const visibleExact =
+      /^\s*[（(]?\s*([A-Za-z])\s*[）)]?\s*[.。．:：)]?\s*$/.exec(visibleText);
+    if (visibleExact) {
+      return visibleExact[1].toUpperCase();
     }
 
     const attributes = [
@@ -1788,12 +1910,25 @@ globalThis.extractSingleChoiceQuestions = function extractSingleChoiceQuestions(
 
     // 章节答案区优先按 .newAnswerBx 识别，避免带 typename 的章节题
     // 被误走作业 .mark_answer 分支。
-    const answer = container.querySelector(".newAnswerBx")
+    // 随堂练习答案区（.person-answer）优先于章节/作业分支处理。
+    const answer = container.querySelector(".person-answer")
+      ? extractPracticeAnswerInfo(container, questionType)
+      : container.querySelector(".newAnswerBx")
       ? extractChapterAnswerInfo(container, questionType)
+      : container.querySelector(".stem_answer .check_answer, .answerBg .check_answer")
+      ? extractExamPreviewAnswerInfo(container)
       : profile === "homework"
       ? extractAnswerInfo(container)
       : null;
     if (answer) {
+      const userLabel = normalizeAnswerValue(answer.user, options);
+      if (userLabel) {
+        answer.user = userLabel;
+      }
+      const correctLabel = normalizeAnswerValue(answer.correct, options);
+      if (correctLabel) {
+        answer.correct = correctLabel;
+      }
       answer.userText = mapAnswerToOptionText(answer.user, options);
       answer.correctText = mapAnswerToOptionText(answer.correct, options);
     }

@@ -164,7 +164,11 @@ globalThis.collectPageSnapshot = function collectPageSnapshot() {
     ".course-title",
     ".course_title",
     "[class*='courseName']",
-    "[class*='course-name']"
+    "[class*='course-name']",
+    // 课程主页左侧课程栏：<dd class="textHidden colorDeep" title="卫生法">卫生法</dd>
+    "dd.textHidden[title]",
+    ".classDl dd[title]",
+    ".nav_side dd.textHidden"
   ];
 
   const courseCandidates = [];
@@ -407,6 +411,47 @@ globalThis.collectPageSnapshot = function collectPageSnapshot() {
 
   const workTitle = extractWorkTitle();
 
+  // ---------- 4d. 随堂练习页（iframe） ----------
+
+  function extractPracticeInfo() {
+    let url;
+    try {
+      url = new URL(location.href);
+    } catch (error) {
+      return null;
+    }
+    if (!/\/page\/quiz\/stu\/quizStudentQuestion/i.test(url.pathname)) {
+      return null;
+    }
+    const activeId =
+      url.searchParams.get("activeId") ||
+      url.searchParams.get("activeid") ||
+      null;
+    if (!activeId) return null;
+    const titleNode =
+      document.querySelector(".top-box .item-name") ||
+      document.querySelector(".item-name");
+    const timeNode =
+      document.querySelector(".top-box .tip .line-r") ||
+      document.querySelector(".top-box .tip");
+    const title = clean(
+      titleNode ? titleNode.innerText : document.title || "随堂练习",
+      80
+    );
+    const time = clean(timeNode ? timeNode.innerText : "", 40);
+    return {
+      activeId: String(activeId).replace(/[^\w-]/g, ""),
+      title: title || "随堂练习",
+      chapterName: time ? `${title || "随堂练习"} ${time}` : title || "随堂练习",
+      state: clean(
+        (document.querySelector(".state-2") || {}).innerText || "",
+        40
+      )
+    };
+  }
+
+  const practiceInfo = extractPracticeInfo();
+
   return {
     url: location.href,
     title: clean(document.title, 160),
@@ -417,6 +462,7 @@ globalThis.collectPageSnapshot = function collectPageSnapshot() {
     chapterCandidates,
     workTitle: workTitle ? workTitle.text : null,
     workTitleHint: workTitle ? workTitle.selector : null,
+    practiceInfo,
     catalog
   };
 };

@@ -725,7 +725,8 @@ function getCourseContextAction(result, rawUrl) {
     pageType === "chapterQuiz" ||
     pageType === "chapterStudy" ||
     pageType === "practice" ||
-    pageType === "homework"
+    pageType === "homework" ||
+    pageType === "examPreview"
   ) {
     return "lookup";
   }
@@ -1032,6 +1033,49 @@ function buildQuestionId(question) {
   return `sc_${hashText(payload)}`;
 }
 
+function normalizeAnswerValue(value, options) {
+  const raw = typeof value === "string" ? value.trim() : "";
+  if (!raw) {
+    return "";
+  }
+  const compact = raw.replace(/\s+/g, "");
+  if (/^[A-Za-z]+$/.test(compact)) {
+    return compact;
+  }
+
+  const optionList = Array.isArray(options) ? options : [];
+  const exact = optionList.find(
+    (option) =>
+      String(option && option.text != null ? option.text : "")
+        .replace(/\s+/g, "")
+        .trim() === compact
+  );
+  if (exact) {
+    return String(exact.label || "").toUpperCase();
+  }
+
+  const lower = compact.toLowerCase();
+  const trueWords = ["对", "正确", "是", "√", "✓", "true"];
+  const falseWords = ["错", "错误", "否", "×", "✗", "false"];
+  let words = null;
+  if (trueWords.includes(lower)) {
+    words = trueWords;
+  } else if (falseWords.includes(lower)) {
+    words = falseWords;
+  }
+  if (!words) {
+    return "";
+  }
+  const matched = optionList.find((option) => {
+    const optionText = String(option && option.text != null ? option.text : "")
+      .replace(/\s+/g, "")
+      .trim()
+      .toLowerCase();
+    return words.includes(optionText);
+  });
+  return matched ? String(matched.label || "").toUpperCase() : "";
+}
+
 function mapAnswerToOptions(value, options) {
   const text = typeof value === "string" ? value.trim() : "";
   if (!text || !/^[A-Za-z]+$/.test(text)) {
@@ -1056,14 +1100,16 @@ function buildAnswer(rawAnswer, options) {
     return null;
   }
 
-  const user =
+  const rawUser =
     typeof rawAnswer.user === "string" && rawAnswer.user.length > 0
       ? rawAnswer.user
       : null;
-  const correct =
+  const rawCorrect =
     typeof rawAnswer.correct === "string" && rawAnswer.correct.length > 0
       ? rawAnswer.correct
       : null;
+  const user = normalizeAnswerValue(rawUser, options) || rawUser;
+  const correct = normalizeAnswerValue(rawCorrect, options) || rawCorrect;
   const result =
     rawAnswer.result === "correct" || rawAnswer.result === "incorrect"
       ? rawAnswer.result
@@ -2016,27 +2062,78 @@ async function handleLenientSave() {
   let updated = 0;
   let failed = 0;
   let skipped = 0;
+  let duplicateSkipped = 0;
+  let removedExisting = 0;
   const errors = [];
   try {
-    for (const question of extraction.data.questions || []) {
-      if (
-        !question.chapterId ||
-        question.chapterIdStatus !== "stable"
-      ) {
-        skipped += 1;
-        continue;
+    const allQuestions = extraction.data.questions || [];
+    const eligible = allQuestions.filter(
+      (question) =>
+        question.chapterId && question.chapterIdStatus === "stable"
+    );
+    skipped = allQuestions.length - eligible.length;
+    const eligibleItems = eligible.map((question) => ({ question, context }));
+    let questionsToSave = eligible;
+    let duplicateDeletes = [];
+    if (eligibleItems.length > 0) {
+      const duplicateResult = await store.findDuplicateGroups(eligibleItems);
+      if (!duplicateResult.ok) {
+        throw new Error(
+          duplicateResult.error?.message || "重复题检查失败。"
+        );
       }
-      const result = await store.saveUnverifiedQuestion(question, context);
-      if (result.ok) {
-        if (result.action === "insert") inserted += 1;
-        else updated += 1;
+      if (duplicateResult.groups.length > 0) {
+        if (!globalThis.DuplicateReview) {
+          throw new Error("重复题选择弹窗未加载。");
+        }
+        showSaveStatus(
+          `检测到 ${duplicateResult.groups.length} 组重复题目，请选择处理方式…`,
+          "warn"
+        );
+        const decisions = await globalThis.DuplicateReview.open(
+          duplicateResult.groups
+        );
+        if (!decisions) {
+          showSaveStatus("已取消保存。", "warn");
+          state.saving = false;
+          renderSavePanel();
+          return;
+        }
+        const decisionPlan = globalThis.DuplicateReview.apply(
+          eligibleItems,
+          duplicateResult.groups,
+          decisions
+        );
+        questionsToSave = decisionPlan.items.map((item) => item.question);
+        duplicateDeletes = decisionPlan.deletes;
+        duplicateSkipped = eligibleItems.length - questionsToSave.length;
+      }
+    }
+    if (questionsToSave.length > 0) {
+      const batchResult = await store.saveOfficialBatch(
+        questionsToSave.map((question) => ({ question, context }))
+      );
+      if (batchResult.ok) {
+        inserted += batchResult.added || 0;
+        updated += batchResult.updated || 0;
+        duplicateSkipped += batchResult.skipped || 0;
       } else {
-        failed += 1;
-        errors.push(result.error);
+        failed += questionsToSave.length;
+        errors.push(batchResult.error);
+      }
+    }
+    if (duplicateDeletes.length > 0) {
+      const deleted = await store.deleteQuestions(duplicateDeletes);
+      if (deleted.ok) {
+        removedExisting += deleted.removed || 0;
+      } else {
+        failed += duplicateDeletes.length;
+        errors.push(deleted.error);
       }
     }
     let text =
       `宽松保存完成：新增 ${inserted}，更新 ${updated}，` +
+      `重复跳过 ${duplicateSkipped}，替换删除原题 ${removedExisting}，` +
       `跳过（缺少稳定章节 ID）${skipped}，失败 ${failed}。` +
       "这些题目会标记为未验证，不能视为已证明章节归属。";
     if (errors[0]) {
@@ -2074,44 +2171,109 @@ async function handleSaveExtraction() {
   let inserted = 0;
   let updated = 0;
   let failed = 0;
+  let duplicateSkipped = 0;
+  let removedExisting = 0;
   let pendingSaved = 0;
   let indexWarning = false;
   const errors = [];
 
   try {
-    for (const question of plan.official) {
-      const result = await store.saveOfficialQuestion(
-        question,
-        extraction.saveContext
+    const officialItems = plan.official.map((question) => ({
+      question,
+      context: extraction.saveContext
+    }));
+    let officialQuestions = plan.official;
+    let duplicateDeletes = [];
+    if (officialItems.length > 0) {
+      const duplicateResult = await store.findDuplicateGroups(officialItems);
+      if (!duplicateResult.ok) {
+        throw new Error(
+          duplicateResult.error?.message || "重复题检查失败。"
+        );
+      }
+      if (duplicateResult.groups.length > 0) {
+        if (!globalThis.DuplicateReview) {
+          throw new Error("重复题选择弹窗未加载。");
+        }
+        showSaveStatus(
+          `检测到 ${duplicateResult.groups.length} 组重复题目，请选择处理方式…`,
+          "warn"
+        );
+        const decisions = await globalThis.DuplicateReview.open(
+          duplicateResult.groups
+        );
+        if (!decisions) {
+          showSaveStatus("已取消保存。", "warn");
+          state.saving = false;
+          renderSavePanel();
+          return;
+        }
+        const decisionPlan = globalThis.DuplicateReview.apply(
+          officialItems,
+          duplicateResult.groups,
+          decisions
+        );
+        officialQuestions = decisionPlan.items.map((item) => item.question);
+        duplicateDeletes = decisionPlan.deletes;
+        duplicateSkipped = officialItems.length - officialQuestions.length;
+      }
+    }
+
+    if (officialQuestions.length > 0) {
+      const batchResult = await store.saveOfficialBatch(
+        officialQuestions.map((question) => ({
+          question,
+          context: extraction.saveContext
+        }))
       );
-      if (result.ok) {
-        if (result.action === "insert") inserted += 1;
-        else updated += 1;
+      if (batchResult.ok) {
+        inserted += batchResult.added || 0;
+        updated += batchResult.updated || 0;
+        duplicateSkipped += batchResult.skipped || 0;
       } else {
-        failed += 1;
-        errors.push(result.error);
+        failed += officialQuestions.length;
+        errors.push(batchResult.error);
         if (
-          result.error &&
-          result.error.code === "INDEX_WRITE_FAILED"
+          batchResult.error &&
+          batchResult.error.code === "INDEX_WRITE_FAILED"
         ) {
           indexWarning = true;
         }
       }
     }
 
-    for (const question of plan.pending) {
-      const result = await store.savePendingQuestion(
-        question,
-        extraction.saveContext
-      );
-      if (result.ok) {
-        pendingSaved += 1;
+    if (duplicateDeletes.length > 0) {
+      const deleted = await store.deleteQuestions(duplicateDeletes);
+      if (deleted.ok) {
+        removedExisting += deleted.removed || 0;
       } else {
-        failed += 1;
-        errors.push(result.error);
+        failed += duplicateDeletes.length;
+        errors.push(deleted.error);
         if (
-          result.error &&
-          result.error.code === "INDEX_WRITE_FAILED"
+          deleted.error &&
+          deleted.error.code === "INDEX_WRITE_FAILED"
+        ) {
+          indexWarning = true;
+        }
+      }
+    }
+
+    if (plan.pending.length > 0) {
+      const pendingResult = await store.savePendingBatch(
+        plan.pending.map((question) => ({
+          question,
+          context: extraction.saveContext
+        }))
+      );
+      if (pendingResult.ok) {
+        pendingSaved +=
+          (pendingResult.added || 0) + (pendingResult.updated || 0);
+      } else {
+        failed += plan.pending.length;
+        errors.push(pendingResult.error);
+        if (
+          pendingResult.error &&
+          pendingResult.error.code === "INDEX_WRITE_FAILED"
         ) {
           indexWarning = true;
         }
@@ -2122,6 +2284,8 @@ async function handleSaveExtraction() {
     const parts = [
       `新增 ${inserted}`,
       `更新 ${updated}`,
+      `重复跳过 ${duplicateSkipped}`,
+      `替换删除原题 ${removedExisting}`,
       `待确认 ${pendingSaved}`,
       `失败 ${failed}`,
       `拒绝/跳过 ${plan.rejected.length}`
@@ -2834,27 +2998,79 @@ async function confirmPendingQuestion() {
   ui.pendingConfirmButton.disabled = true;
   try {
     const raw = pendingToOfficialQuestion(pending, course, chapter);
-    const result = await store.saveOfficialQuestion(raw, {
+    const saveContext = {
       courseId: course.courseId,
       classId: course.classId,
       cpi: course.cpi,
       pageType: "manual_confirmation",
       now: Date.now()
-    });
+    };
+    const items = [{ question: raw, context: saveContext }];
+    let itemsToSave = items;
+    let duplicateDeletes = [];
+    const duplicateResult = await store.findDuplicateGroups(items);
+    if (!duplicateResult.ok) {
+      ui.pendingConfirmWarning.hidden = false;
+      ui.pendingConfirmWarning.textContent =
+        `${duplicateResult.error?.code || "DUPLICATE_CHECK_FAILED"}：` +
+        `${duplicateResult.error?.message || "重复题检查失败"}`;
+      return;
+    }
+    if (duplicateResult.groups.length > 0) {
+      if (!globalThis.DuplicateReview) {
+        ui.pendingConfirmWarning.hidden = false;
+        ui.pendingConfirmWarning.textContent = "重复题选择弹窗未加载。";
+        return;
+      }
+      const decisions = await globalThis.DuplicateReview.open(
+        duplicateResult.groups
+      );
+      if (!decisions) {
+        ui.pendingConfirmWarning.hidden = false;
+        ui.pendingConfirmWarning.textContent = "已取消确认。";
+        return;
+      }
+      const decisionPlan = globalThis.DuplicateReview.apply(
+        items,
+        duplicateResult.groups,
+        decisions
+      );
+      itemsToSave = decisionPlan.items;
+      duplicateDeletes = decisionPlan.deletes;
+    }
+    if (itemsToSave.length === 0) {
+      await store.deletePendingQuestion(
+        pending.questionKey,
+        pending.chapterKey
+      );
+      ui.pendingConfirmWarning.hidden = false;
+      ui.pendingConfirmWarning.textContent = "已保留原题，未保存新题。";
+      await refreshPending();
+      await refreshLibrary({ silent: true });
+      return;
+    }
+    const result = await store.saveOfficialBatch(itemsToSave);
     if (!result.ok) {
       ui.pendingConfirmWarning.hidden = false;
       ui.pendingConfirmWarning.textContent =
         `${result.error.code}：${result.error.message}；原待确认记录已保留。`;
       return;
     }
+    let replacedCount = 0;
+    if (duplicateDeletes.length > 0) {
+      const deleted = await store.deleteQuestions(duplicateDeletes);
+      if (deleted.ok) replacedCount = deleted.removed || 0;
+    }
     const removed = await store.deletePendingQuestion(
       pending.questionKey,
       pending.chapterKey
     );
     ui.pendingConfirmWarning.hidden = false;
-    ui.pendingConfirmWarning.textContent = removed.ok
-      ? "已正式入库，原待确认记录已移除。"
-      : "已正式入库，但原待确认记录未移除；请手动清理。";
+    ui.pendingConfirmWarning.textContent =
+      (removed.ok
+        ? "已正式入库，原待确认记录已移除。"
+        : "已正式入库，但原待确认记录未移除；请手动清理。") +
+      (replacedCount ? ` 替换删除原题 ${replacedCount} 道。` : "");
     await refreshPending();
     await refreshLibrary({ silent: true });
   } finally {

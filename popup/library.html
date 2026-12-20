@@ -52,6 +52,7 @@
           </div>
           <div class="content__tools">
             <button class="secondary-button" id="import-word" type="button">导入 Word 题库</button>
+            <button class="secondary-button" id="dedupe-library" type="button">清理重复题</button>
             <input id="word-file" type="file" accept=".docx" hidden />
             <select id="type-filter" class="select" aria-label="题型筛选">
               <option value="all">全部题型</option>
@@ -65,6 +66,12 @@
         <p class="hint" id="word-import-status" hidden></p>
         <div class="stats-row" id="library-stats"></div>
         <div class="question-list" id="full-question-list"></div>
+        <div class="pagination" id="question-pagination" hidden>
+          <button class="secondary-button" id="question-prev" type="button">上一页</button>
+          <span class="pagination__info" id="question-page-info">第 1 / 1 页</span>
+          <span class="pagination__total" id="question-page-total"></span>
+          <button class="secondary-button" id="question-next" type="button">下一页</button>
+        </div>
       </section>
     </section>
 
@@ -238,6 +245,7 @@
   <script src="practice-resume.js"></script>
   <script src="wrong-book.js"></script>
   <script src="word-bank.js"></script>
+  <script src="duplicate-review.js"></script>
   <script src="library.js"></script>
 </body>
 </html>

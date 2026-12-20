@@ -295,6 +295,81 @@ test("无效网址返回“无法识别”，不抛异常", () => {
   assert.strictEqual(result.isChaoxing, false);
 });
 
+test("整卷预览页面按测试题读取，不再按考试拦截", () => {
+  const result = classify({
+    url: "https://mooc1.chaoxing.com/exam-ans/mooc2/exam/preview?courseId=266231428&classId=152345249&cpi=414949192&examRelationId=10911463&examRelationAnswerId=171140997",
+    title: "整卷预览",
+    frames: [
+      {
+        title: "整卷预览",
+        headings: [
+          { tag: "h2", text: "模拟测试（不计入总评）" },
+          { tag: "h2", text: "一、 A1 （共 32题，16.0 分）" }
+        ],
+        breadcrumbs: [],
+        courseCandidates: []
+      }
+    ]
+  });
+
+  expectType(result, "examPreview", "整卷预览");
+  assert.strictEqual(result.examLike, false);
+  assert.strictEqual(result.chapterName, "模拟测试（不计入总评）");
+  assert.strictEqual(result.chapterId, "exam_10911463");
+  assert.strictEqual(result.chapterIdStatus, "stable");
+  assert.strictEqual(result.chapterFrameId, 0);
+  assert.strictEqual(result.chapterFrameStatus, "stable");
+});
+
+test("课程页标题带内存使用量后缀时仍识别为课程名", () => {
+  const result = classify({
+    url: "https://mooc2-ans.chaoxing.com/mooc2-ans/mycourse/stu?courseid=266231428&clazzid=152345249&cpi=414949192",
+    title: "卫生法 - 内存使用量 - 153 MB",
+    frames: []
+  });
+
+  expectType(result, "courseHome", "课程主页");
+  assert.strictEqual(result.courseName, "卫生法");
+});
+
+test("考试详情中的模拟测试页面按整卷预览读取", () => {
+  const result = classify({
+    url: "https://mooc1.chaoxing.com/exam-ans/exam/test/reVersionPaperMarkContentNew?courseId=266231428&classId=152345249&p=1&id=171140997&qbanksystem=1&qbankbackurl=%2Fexam-ans%2Fexam%2Ftest%2Flook%3FcourseId%3D266231428%26classId%3D152345249%26examId%3D10911463%26examAnswerId%3D171140997&cpi=414949192",
+    title: "查看详情",
+    frames: [
+      {
+        title: "查看详情",
+        headings: [
+          { tag: "h2", text: "模拟测试（不计入总评）" },
+          { tag: "h2", text: "一. A1（共 32 题，16.0 分）" }
+        ],
+        breadcrumbs: [],
+        courseCandidates: []
+      }
+    ]
+  });
+
+  expectType(result, "examPreview", "整卷预览");
+  assert.strictEqual(result.examLike, false);
+  assert.strictEqual(result.chapterName, "模拟测试（不计入总评）");
+  assert.strictEqual(result.chapterId, "exam_10911463");
+  assert.strictEqual(result.chapterIdStatus, "stable");
+  assert.strictEqual(result.chapterFrameId, 0);
+  assert.strictEqual(result.chapterFrameStatus, "stable");
+});
+
+test("模拟测试详情页即使快照缺失也放行", () => {
+  const result = classify({
+    url: "https://mooc1.chaoxing.com/exam-ans/exam/test/reVersionPaperMarkContentNew?courseId=266231428&classId=152345249&id=171140997&qbankbackurl=%2Fexam-ans%2Fexam%2Ftest%2Flook%3FexamId%3D10911463&cpi=414949192",
+    title: "查看详情",
+    frames: []
+  });
+
+  expectType(result, "examPreview", "整卷预览");
+  assert.strictEqual(result.examLike, false);
+  assert.strictEqual(result.chapterId, "exam_10911463");
+});
+
 console.log("");
 if (failed > 0) {
   console.error(`测试失败：${failed} 个用例未通过`);
