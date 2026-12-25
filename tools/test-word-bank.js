@@ -184,6 +184,127 @@ test("Word 题库可批量写入本地题库", async () => {
   assert.strictEqual(first.questions.length, 8);
 });
 
+test("带题型标题、选项内容答案与来源的 Word 格式", () => {
+  const parsed = WordBank.parseText(
+    [
+      "一、A1型题　｜　单项选择题　（共2题）",
+      "1．格列本脲降血糖的主要作用机制是",
+      "A．拮抗胰高血糖素的作用",
+      "B．增强肌肉组织糖的无氧酵解",
+      "C．妨碍葡萄糖的肠道吸收",
+      "D．刺激胰岛B细胞释放胰岛素",
+      "E．升高血清糖原水平",
+      "【答案】D．刺激胰岛B细胞释放胰岛素\t来源：药理2A · A1第120题",
+      "2．促进胰岛素分泌的口服降糖药是",
+      "A．甲苯磺丁脲",
+      "B．二甲双胍",
+      "C．吡格列酮",
+      "D．阿卡波糖",
+      "E．罗格列酮",
+      "【正确答案】A．甲苯磺丁脲\t来源：药理3A · A1第118题",
+      "二、B1型题　｜　配伍选择题　（共1题）",
+      "3．对支气管哮喘急性发作迅速有效的药物是",
+      "共用备选答案：",
+      "A．倍氯米松口服",
+      "B．色甘酸钠吸入",
+      "C．沙丁胺醇吸入",
+      "D．氨茶碱口服",
+      "E．麻黄碱皮下注射",
+      "【答案】C．沙丁胺醇吸入\t来源：药理A · B1第252题"
+    ].join("\n"),
+    "药理学精选题库_测试.docx"
+  );
+  assert.strictEqual(parsed.ok, true);
+  assert.strictEqual(parsed.total, 3);
+  assert.deepStrictEqual(
+    parsed.chapters.map((chapter) => chapter.name),
+    ["A1型题", "B1型题"]
+  );
+  assert.deepStrictEqual(
+    parsed.chapters.map((chapter) => chapter.questions.length),
+    [2, 1]
+  );
+  assert.strictEqual(parsed.warnings.length, 0);
+  const first = parsed.chapters[0].questions[0];
+  assert.strictEqual(first.answer.correct, "D");
+  assert.strictEqual(first.answer.correctText, "刺激胰岛B细胞释放胰岛素");
+  const second = parsed.chapters[0].questions[1];
+  assert.strictEqual(second.answer.correct, "A");
+  assert.strictEqual(second.answer.correctText, "甲苯磺丁脲");
+  const b1 = parsed.chapters[1].questions[0];
+  assert.strictEqual(b1.number, 3);
+  assert.strictEqual(b1.answer.correct, "C");
+  assert.strictEqual(b1.options.length, 5);
+  assert.doesNotMatch(b1.stem, /共用备选答案/);
+});
+
+test("答案标记、多选字母与第X章标题", () => {
+  const parsed = WordBank.parseText(
+    [
+      "第1章 总论",
+      "1．关于药物作用的选择性，正确的是",
+      "A．选项甲",
+      "B．选项乙",
+      "C．选项丙",
+      "D．选项丁",
+      "E．选项戊",
+      "答案：AB．选项甲和选项乙",
+      "2．下一题",
+      "A．甲",
+      "B．乙",
+      "C．丙",
+      "D．丁",
+      "E．戊",
+      "【答案】C"
+    ].join("\n"),
+    "测试.docx"
+  );
+  assert.strictEqual(parsed.total, 2);
+  assert.strictEqual(parsed.chapters[0].name, "总论");
+  const first = parsed.chapters[0].questions[0];
+  assert.strictEqual(first.type, "multiple_choice");
+  assert.strictEqual(first.answer.correct, "AB");
+  assert.strictEqual(first.answer.correctText, "选项甲；选项乙");
+  assert.strictEqual(parsed.chapters[0].questions[1].answer.correct, "C");
+});
+
+const PHARM_DIR = path.join(__dirname, "..", "..", "药理学精选题库");
+test("三套药理学精选题库（每套 96 题）", async () => {
+  if (!fs.existsSync(PHARM_DIR)) return;
+  const files = fs
+    .readdirSync(PHARM_DIR)
+    .filter((name) => /药理学精选题库_第[一二三]套_96题含答案\.docx$/.test(name))
+    .sort();
+  assert.strictEqual(files.length, 3);
+  for (const filename of files) {
+    const full = path.join(PHARM_DIR, filename);
+    const buffer = fs.readFileSync(full);
+    const parsed = await WordBank.parseDocx(
+      buffer.buffer.slice(
+        buffer.byteOffset,
+        buffer.byteOffset + buffer.byteLength
+      ),
+      { filename, inflateRaw: zlib.inflateRawSync }
+    );
+    assert.strictEqual(parsed.ok, true, filename);
+    assert.strictEqual(parsed.total, 96, filename);
+    assert.deepStrictEqual(
+      parsed.chapters.map((chapter) => chapter.name),
+      ["A1型题", "A2型题", "B1型题"],
+      filename
+    );
+    assert.deepStrictEqual(
+      parsed.chapters.map((chapter) => chapter.questions.length),
+      [41, 50, 5],
+      filename
+    );
+    assert.strictEqual(parsed.warnings.length, 0, filename);
+    const all = parsed.chapters.flatMap((chapter) => chapter.questions);
+    assert.strictEqual(all.length, 96, filename);
+    assert.ok(all.every((question) => /^[A-E]$/.test(question.answer.correct)), filename);
+  }
+});
+
 console.log("Word 题库解析测试\n");
 
 (async () => {

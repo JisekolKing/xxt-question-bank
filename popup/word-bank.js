@@ -22,11 +22,15 @@
   "use strict";
 
   const SECTION_RE =
-    /^([一二三四五六七八九十百]+)\s*[、.．]\s*(.+?)(?:\s*[（(]\s*\d+\s*题\s*[）)])?\s*$/;
-  const QUESTION_RE = /^(\d+)\s*[．.、]\s*(.*)$/;
-  const OPTION_RE = /^([A-Ea-e])\s*[．.、:：]\s*(.*)$/;
-  const ANSWER_RE = /^【答案】\s*([A-Ea-e][A-Ea-e\s,，、]*)\s*$/;
-  const INLINE_ANSWER_RE = /^(.*?)[\s\u3000]*【答案】\s*([A-Ea-e][A-Ea-e\s,，、]*)\s*$/;
+    /^([一二三四五六七八九十百]+)\s*[、.．]\s*(.+?)\s*$/;
+  const CHAPTER_RE = /^第\s*[一二三四五六七八九十百0-9]+\s*(?:章|部分|篇|节)\s*(.*)$/;
+  const QUESTION_RE = /^(\d+)\s*[．.、）)]\s*(.*)$/;
+  const OPTION_RE = /^([A-Ha-h])\s*[．.、:：]\s*(.*)$/;
+  const SHARED_HEADER_RE = /^共用备选答案\s*[:：]?\s*$/;
+  const ANSWER_MARKER_RE =
+    /(?:【\s*(?:正确|参考)?答案\s*】|(?:正确|参考)?答案\s*[:：])\s*/;
+  const LEADING_ANSWER_RE =
+    /^([A-Ha-h](?:\s*[,，、]?\s*[A-Ha-h])*)/;
 
   function clean(value) {
     return String(value == null ? "" : value)
@@ -44,9 +48,80 @@
       new Set(
         String(value || "")
           .toUpperCase()
-          .match(/[A-E]/g) || []
+          .match(/[A-H]/g) || []
       )
     ).sort();
+  }
+
+  function sectionName(value) {
+    let name = clean(value);
+    name = name
+      .replace(
+        /[\s\u3000]*[（(]\s*(?:共\s*)?\d+\s*(?:道)?\s*题\s*[）)]\s*$/g,
+        ""
+      )
+      .trim();
+    const parts = name
+      .split(/\s*[｜|]\s*/)
+      .map((part) => part.trim())
+      .filter(Boolean);
+    if (parts.length > 1) {
+      name = parts[0];
+    }
+    return name.replace(/[\s:：]+$/g, "").trim() || clean(value);
+  }
+
+  function sectionNameFromLine(line) {
+    const numbered = line.match(SECTION_RE);
+    if (numbered) {
+      return sectionName(numbered[2]);
+    }
+    const chapter = line.match(CHAPTER_RE);
+    if (chapter) {
+      return sectionName(chapter[1] || line);
+    }
+    return "";
+  }
+
+  function parseAnswerTail(content) {
+    const raw = clean(content);
+    const letters = raw.match(LEADING_ANSWER_RE);
+    if (!letters) {
+      return { letters: [], text: raw };
+    }
+    return {
+      letters: normalizeAnswer(letters[1]),
+      text: clean(raw.slice(letters[1].length))
+    };
+  }
+
+  function extractAnswerLine(line) {
+    const marker = line.match(ANSWER_MARKER_RE);
+    if (!marker || marker.index !== 0) {
+      return null;
+    }
+    const parsed = parseAnswerTail(line.slice(marker[0].length));
+    return {
+      letters: parsed.letters,
+      text: parsed.text
+    };
+  }
+
+  function extractInlineAnswer(line) {
+    const marker = line.match(ANSWER_MARKER_RE);
+    if (!marker) {
+      return null;
+    }
+    const before = line.slice(0, marker.index).replace(/[\s\u3000]+$/g, "").trim();
+    const parsed = parseAnswerTail(line.slice(marker.index + marker[0].length));
+    if (!before || !parsed.letters.length) {
+      return null;
+    }
+    return {
+      stem: before,
+      letters: parsed.letters,
+      text: parsed.text
+    };
   }
 
   function decodeXml(text) {
@@ -126,6 +201,12 @@
         });
         return;
       }
+      const answerLetters = question.answer.join("");
+      const correctText = options
+        .filter((option) => question.answer.includes(option.label.toUpperCase()))
+        .map((option) => clean(option.text))
+        .filter(Boolean)
+        .join("；");
       const type =
         question.answer.length > 1 ? "multiple_choice" : "single_choice";
       currentChapter.questions.push({
@@ -138,7 +219,8 @@
           textStatus: "ok"
         })),
         answer: {
-          correct: question.answer.join(""),
+          correct: answerLetters,
+          correctText: correctText || null,
           correctStatus: "visible",
           result: "unknown"
         },
@@ -179,6 +261,11 @@
         });
         return;
       }
+      const correctText = options
+        .filter((option) => letters.includes(option.label.toUpperCase()))
+        .map((option) => clean(option.text))
+        .filter(Boolean)
+        .join("；");
       currentChapter.questions.push({
         type: letters.length > 1 ? "multiple_choice" : "single_choice",
         number,
@@ -190,6 +277,7 @@
         })),
         answer: {
           correct: letters.join(""),
+          correctText: correctText || null,
           correctStatus: "visible",
           result: "unknown"
         },
@@ -199,16 +287,22 @@
 
     for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
       const line = lines[lineIndex];
-      const section = line.match(SECTION_RE);
-      if (section && !QUESTION_RE.test(line)) {
+      const chapterName = sectionNameFromLine(line);
+      if (chapterName && !QUESTION_RE.test(line)) {
         finishQuestion();
-        currentChapter = ensureChapter(clean(section[2]));
+        currentChapter = ensureChapter(chapterName);
         sharedOptions = [];
         collectingShared = false;
         continue;
       }
 
-      if (/^共用备选答案\s*$/.test(line)) {
+      if (SHARED_HEADER_RE.test(line)) {
+        // 有的题库把“共用备选答案：”放在每道 B1 题的题干后面；
+        // 此时它只是当前题的选项标签，不应另起一个共用选项组。
+        if (currentQuestion && !currentQuestion.options.length) {
+          collectingShared = false;
+          continue;
+        }
         finishQuestion();
         sharedOptions = [];
         collectingShared = true;
@@ -226,10 +320,10 @@
         }
       }
 
-      const answer = line.match(ANSWER_RE);
+      const answer = extractAnswerLine(line);
       if (answer) {
         if (currentQuestion) {
-          currentQuestion.answer = normalizeAnswer(answer[1]);
+          currentQuestion.answer = answer.letters;
           finishQuestion();
         }
         collectingShared = false;
@@ -240,15 +334,24 @@
       if (question) {
         const number = Number(question[1]);
         const body = question[2];
-        const inline = body.match(INLINE_ANSWER_RE);
+        const inline = extractInlineAnswer(body);
         if (inline && sharedOptions.length) {
           addQuestionWithShared(
             number,
-            inline[1],
-            inline[2],
+            inline.stem,
+            inline.letters.join(""),
             lineIndex + 1
           );
           collectingShared = false;
+          continue;
+        }
+        if (inline) {
+          startQuestion(number, inline.stem, lineIndex + 1);
+          if (currentQuestion) {
+            currentQuestion.answer = inline.letters;
+          }
+          collectingShared = false;
+          sharedOptions = [];
           continue;
         }
         startQuestion(number, body, lineIndex + 1);
