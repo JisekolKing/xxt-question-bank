@@ -701,7 +701,7 @@
   function practiceStatusText() {
     if (practiceScope() === "selected") {
       return state.practice.chapters.length
-        ? `自选章节：已选 ${state.practice.selectedChapterKeys.length} / ${state.practice.chapters.length} 个。`
+        ? `自选章节：已选 ${state.practice.selectedChapterKeys.length} / ${state.practice.chapters.length} 个，顺序练习按勾选先后出题。`
         : "当前课程没有可练习章节。";
     }
     if (practiceScope() === "course") {
@@ -725,20 +725,47 @@
     const picker = byId("practice-chapter-picker");
     picker.textContent = "";
     const head = el("div", "chapter-picker__head");
-    const title = el("span", "", "选择章节（可多选）");
+    const title = el("span", "", "选择章节（按勾选先后顺序出题）");
     const selectAll = el("button", "text-button", "全选");
     selectAll.type = "button";
     const clear = el("button", "text-button", "清空");
     clear.type = "button";
     head.append(title, selectAll, clear);
-    picker.append(head);
+    picker.append(
+      head,
+      el(
+        "div",
+        "chapter-picker__hint",
+        "顺序练习按勾选先后依次出题；取消后重新勾选会排到末尾。随机练习仍会打乱题目。"
+      )
+    );
 
     const sync = () => {
-      state.practice.selectedChapterKeys = Array.from(
+      const checkedKeys = Array.from(
         picker.querySelectorAll("input[type=checkbox]")
       )
         .filter((input) => input.checked)
         .map((input) => input.value);
+      const previous = state.practice.selectedChapterKeys || [];
+      const next = previous.filter((key) => checkedKeys.includes(key));
+      checkedKeys.forEach((key) => {
+        if (!next.includes(key)) next.push(key);
+      });
+      state.practice.selectedChapterKeys = next.filter((key) =>
+        state.practice.chapters.some((chapter) => chapter.chapterKey === key)
+      );
+      picker.querySelectorAll(".chapter-picker__item").forEach((item) => {
+        const order = state.practice.selectedChapterKeys.indexOf(
+          item.dataset.chapterKey
+        );
+        item.classList.toggle("is-selected", order >= 0);
+        const badge = item.querySelector(".chapter-picker__order");
+        if (badge) {
+          badge.textContent = order >= 0 ? String(order + 1) : "";
+          badge.hidden = order < 0;
+          badge.title = order >= 0 ? `出题顺序：第 ${order + 1} 个` : "";
+        }
+      });
       byId("practice-status").textContent = practiceStatusText();
       updatePracticeStartState();
     };
@@ -757,6 +784,7 @@
 
     state.practice.chapters.forEach((chapter) => {
       const item = el("label", "chapter-picker__item");
+      item.dataset.chapterKey = chapter.chapterKey;
       const input = document.createElement("input");
       input.type = "checkbox";
       input.value = chapter.chapterKey;
@@ -764,18 +792,23 @@
         chapter.chapterKey
       );
       input.addEventListener("change", sync);
+      const order = el("span", "chapter-picker__order", "");
+      order.hidden = true;
+      const label = el(
+        "span",
+        "chapter-picker__label",
+        `${chapter.chapterName || "未命名章节"}（${
+          chapter.questionCount || 0
+        } 题）`
+      );
       item.append(
         input,
-        el(
-          "span",
-          "",
-          `${chapter.chapterName || "未命名章节"}（${
-            chapter.questionCount || 0
-          } 题）`
-        )
+        label,
+        order
       );
       picker.append(item);
     });
+    sync();
     updatePracticeScopeUi();
   }
 

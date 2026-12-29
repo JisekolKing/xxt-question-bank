@@ -338,6 +338,37 @@ button { cursor: pointer; }
   accent-color: var(--accent);
 }
 
+.chapter-picker__hint {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.chapter-picker__label {
+  flex: 1;
+  min-width: 0;
+}
+
+.chapter-picker__order {
+  flex: none;
+  min-width: 22px;
+  margin-top: 1px;
+  padding: 1px 6px;
+  border: 1px solid var(--accent-border);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
+  text-align: center;
+}
+
+.chapter-picker__item.is-selected .chapter-picker__label {
+  color: var(--text);
+  font-weight: 500;
+}
+
 .practice-ai-status {
   margin: 9px 0 0;
   padding: 9px 10px;

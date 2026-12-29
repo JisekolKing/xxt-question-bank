@@ -499,15 +499,37 @@ test("完整网页支持自选多个章节", async () => {
     )
   );
   assert.strictEqual(inputs.length, 2);
-  inputs.forEach((input) => {
-    input.checked = true;
-    input.dispatchEvent(new freshWindow.Event("change", { bubbles: true }));
-  });
+  // 先勾第二个章节，再勾第一个章节：出题顺序应与勾选顺序一致。
+  inputs[1].checked = true;
+  inputs[1].dispatchEvent(
+    new freshWindow.Event("change", { bubbles: true })
+  );
+  inputs[0].checked = true;
+  inputs[0].dispatchEvent(
+    new freshWindow.Event("change", { bubbles: true })
+  );
+  const orderBadges = Array.from(
+    fresh.querySelectorAll("#practice-chapter-picker .chapter-picker__order")
+  ).map((badge) => badge.textContent);
+  assert.deepStrictEqual(orderBadges, ["2", "1"]);
+  assert.match(
+    fresh.getElementById("practice-status").textContent,
+    /按勾选先后/
+  );
   fresh.getElementById("practice-start").click();
   await new Promise((resolve) => setTimeout(resolve, 30));
   assert.match(
     fresh.getElementById("practice-progress").textContent,
     /1 \/ 2/
+  );
+  assert.match(
+    fresh.getElementById("practice-question").textContent,
+    /完整网页多选章节第二题/
+  );
+  fresh.getElementById("practice-next").click();
+  assert.match(
+    fresh.getElementById("practice-question").textContent,
+    /完整网页测试题干/
   );
 });
 
