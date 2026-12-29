@@ -725,7 +725,7 @@
     const picker = byId("practice-chapter-picker");
     picker.textContent = "";
     const head = el("div", "chapter-picker__head");
-    const title = el("span", "", "选择章节（按勾选先后顺序出题）");
+    const title = el("span", "", "选择章节（点击先后顺序即出题顺序）");
     const selectAll = el("button", "text-button", "全选");
     selectAll.type = "button";
     const clear = el("button", "text-button", "清空");
@@ -736,7 +736,7 @@
       el(
         "div",
         "chapter-picker__hint",
-        "顺序练习按勾选先后依次出题；取消后重新勾选会排到末尾。随机练习仍会打乱题目。"
+        "点击章节后左侧方框会显示 1、2、3 出题顺序；取消后重新勾选会排到末尾。随机练习仍会打乱题目。"
       )
     );
 
@@ -762,7 +762,6 @@
         const badge = item.querySelector(".chapter-picker__order");
         if (badge) {
           badge.textContent = order >= 0 ? String(order + 1) : "";
-          badge.hidden = order < 0;
           badge.title = order >= 0 ? `出题顺序：第 ${order + 1} 个` : "";
         }
       });
@@ -787,13 +786,14 @@
       item.dataset.chapterKey = chapter.chapterKey;
       const input = document.createElement("input");
       input.type = "checkbox";
+      input.className = "chapter-picker__input";
       input.value = chapter.chapterKey;
       input.checked = state.practice.selectedChapterKeys.includes(
         chapter.chapterKey
       );
       input.addEventListener("change", sync);
       const order = el("span", "chapter-picker__order", "");
-      order.hidden = true;
+      order.setAttribute("aria-hidden", "true");
       const label = el(
         "span",
         "chapter-picker__label",
@@ -803,8 +803,8 @@
       );
       item.append(
         input,
-        label,
-        order
+        order,
+        label
       );
       picker.append(item);
     });

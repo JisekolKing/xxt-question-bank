@@ -512,6 +512,35 @@ test("完整网页支持自选多个章节", async () => {
     fresh.querySelectorAll("#practice-chapter-picker .chapter-picker__order")
   ).map((badge) => badge.textContent);
   assert.deepStrictEqual(orderBadges, ["2", "1"]);
+  // 取消后重新勾选，应排到末尾。
+  inputs[1].checked = false;
+  inputs[1].dispatchEvent(
+    new freshWindow.Event("change", { bubbles: true })
+  );
+  inputs[1].checked = true;
+  inputs[1].dispatchEvent(
+    new freshWindow.Event("change", { bubbles: true })
+  );
+  assert.deepStrictEqual(
+    Array.from(
+      fresh.querySelectorAll("#practice-chapter-picker .chapter-picker__order")
+    ).map((badge) => badge.textContent),
+    ["1", "2"]
+  );
+  inputs[0].checked = false;
+  inputs[0].dispatchEvent(
+    new freshWindow.Event("change", { bubbles: true })
+  );
+  inputs[0].checked = true;
+  inputs[0].dispatchEvent(
+    new freshWindow.Event("change", { bubbles: true })
+  );
+  assert.deepStrictEqual(
+    Array.from(
+      fresh.querySelectorAll("#practice-chapter-picker .chapter-picker__order")
+    ).map((badge) => badge.textContent),
+    ["2", "1"]
+  );
   assert.match(
     fresh.getElementById("practice-status").textContent,
     /按勾选先后/

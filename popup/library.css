@@ -325,17 +325,31 @@ button { cursor: pointer; }
 }
 
 .chapter-picker__item {
+  position: relative;
   display: flex;
-  align-items: flex-start;
-  gap: 7px;
+  align-items: center;
+  gap: 8px;
   color: var(--text);
   font-size: 12px;
   line-height: 1.4;
+  cursor: pointer;
 }
 
-.chapter-picker__item input {
-  margin-top: 3px;
-  accent-color: var(--accent);
+.chapter-picker__input {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  opacity: 0;
+  transform: translateY(-50%);
+  cursor: pointer;
+}
+
+.chapter-picker__input:focus-visible + .chapter-picker__order {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .chapter-picker__hint {
@@ -351,17 +365,23 @@ button { cursor: pointer; }
 
 .chapter-picker__order {
   flex: none;
-  min-width: 22px;
-  margin-top: 1px;
-  padding: 1px 6px;
-  border: 1px solid var(--accent-border);
-  border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: 11px;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--panel-border);
+  border-radius: 7px;
+  background: var(--panel);
+  color: transparent;
+  font-size: 12px;
   font-weight: 600;
-  line-height: 1.35;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
   text-align: center;
+}
+
+.chapter-picker__item.is-selected .chapter-picker__order {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--panel);
 }
 
 .chapter-picker__item.is-selected .chapter-picker__label {
