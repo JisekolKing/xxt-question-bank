@@ -305,6 +305,97 @@ test("三套药理学精选题库（每套 96 题）", async () => {
   }
 });
 
+test("题号标签、专题标题与逐题解析格式", () => {
+  const parsed = WordBank.parseText(
+    [
+      "专题 01　测试专题",
+      "A1 型题｜单项最佳选择题",
+      "001　【A1】　第一题题干",
+      "A．选项甲",
+      "B．选项乙",
+      "C．选项丙",
+      "D．选项丁",
+      "E．选项戊",
+      "A2 型题｜案例／情境最佳选择题",
+      "002　【A2】　第二题题干",
+      "A．甲选项",
+      "B．乙选项",
+      "C．丙选项",
+      "D．丁选项",
+      "E．戊选项",
+      "第二部分　答案速查",
+      "题号",
+      "答案",
+      "001",
+      "A",
+      "002",
+      "B",
+      "第三部分　逐题解析",
+      "专题 01　测试专题",
+      "001　【A1】　答案　A　　选项甲",
+      "解析　第一题解析。",
+      "002　【A2】　答案　B　　乙选项",
+      "解析　第二题解析。",
+      "附录｜测试"
+    ].join("\n"),
+    "机能学实验_测试.docx"
+  );
+  assert.strictEqual(parsed.ok, true);
+  assert.strictEqual(parsed.total, 2);
+  assert.strictEqual(parsed.chapters.length, 1);
+  assert.strictEqual(parsed.chapters[0].name, "专题 01 测试专题");
+  assert.strictEqual(parsed.chapters[0].questions.length, 2);
+  assert.strictEqual(parsed.warnings.length, 0);
+  const [first, second] = parsed.chapters[0].questions;
+  assert.strictEqual(first.number, 1);
+  assert.strictEqual(first.originalType, "A1");
+  assert.strictEqual(first.stem, "第一题题干");
+  assert.strictEqual(first.answer.correct, "A");
+  assert.strictEqual(first.answer.correctText, "选项甲");
+  assert.strictEqual(first.analysis, "第一题解析。");
+  assert.strictEqual(second.number, 2);
+  assert.strictEqual(second.originalType, "A2");
+  assert.strictEqual(second.answer.correct, "B");
+  assert.strictEqual(second.answer.correctText, "乙选项");
+  assert.strictEqual(second.analysis, "第二题解析。");
+});
+
+const JINENG_DOCX = path.join(
+  __dirname,
+  "..",
+  "..",
+  "机能学实验_A1-A2选择题库_170题（含答案解析）.docx"
+);
+test("机能学实验 A1/A2 170题（含答案解析）", async () => {
+  if (!fs.existsSync(JINENG_DOCX)) return;
+  const buffer = fs.readFileSync(JINENG_DOCX);
+  const parsed = await WordBank.parseDocx(
+    buffer.buffer.slice(
+      buffer.byteOffset,
+      buffer.byteOffset + buffer.byteLength
+    ),
+    { filename: path.basename(JINENG_DOCX), inflateRaw: zlib.inflateRawSync }
+  );
+  assert.strictEqual(parsed.ok, true);
+  assert.strictEqual(parsed.total, 170);
+  assert.strictEqual(parsed.warnings.length, 0);
+  assert.deepStrictEqual(
+    parsed.chapters.map((chapter) => chapter.questions.length),
+    [16, 16, 24, 18, 18, 14, 13, 17, 18, 16]
+  );
+  assert.strictEqual(parsed.chapters.length, 10);
+  const all = parsed.chapters.flatMap((chapter) => chapter.questions);
+  assert.strictEqual(all.filter((q) => q.originalType === "A1").length, 108);
+  assert.strictEqual(all.filter((q) => q.originalType === "A2").length, 62);
+  assert.ok(all.every((q) => q.type === "single_choice"));
+  assert.ok(all.every((q) => q.answer.correct && q.analysis));
+  assert.doesNotMatch(all[0].stem, /【A[12]】/);
+  assert.strictEqual(all[0].answer.correct, "A");
+  assert.match(all[0].analysis, /凝血酶原激活物形成/);
+  assert.strictEqual(all[169].number, 170);
+  assert.strictEqual(all[169].answer.correct, "E");
+});
+
 console.log("Word 题库解析测试\n");
 
 (async () => {

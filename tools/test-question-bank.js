@@ -161,6 +161,20 @@ test("stable + direct 进入正式归类", () => {
   assert.strictEqual(result.question.analysisStatus, "not_supported");
 });
 
+test("Word 解析文本进入教师解析", () => {
+  const result = Bank.toBankQuestion(
+    question({ analysis: "这是逐题解析内容。" }),
+    context()
+  );
+
+  assert.strictEqual(result.plan.target, "official");
+  assert.ok(result.question);
+  assert.deepStrictEqual(result.question.teacherAnalysis, {
+    text: "这是逐题解析内容。"
+  });
+  assert.strictEqual(result.question.analysisStatus, "visible");
+});
+
 test("stable + cross_frame 进入待确认，不进入正式 target", () => {
   const result = Bank.toBankQuestion(
     question({ chapterLinkStatus: "cross_frame" }),

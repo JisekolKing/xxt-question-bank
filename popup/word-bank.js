@@ -25,12 +25,18 @@
     /^([一二三四五六七八九十百]+)\s*[、.．]\s*(.+?)\s*$/;
   const CHAPTER_RE = /^第\s*[一二三四五六七八九十百0-9]+\s*(?:章|部分|篇|节)\s*(.*)$/;
   const QUESTION_RE = /^(\d+)\s*[．.、）)]\s*(.*)$/;
+  const TAGGED_QUESTION_RE =
+    /^(\d{1,4})\s*[．.、]?\s*【([A-Za-z][0-9]?)】\s*(.*)$/;
   const OPTION_RE = /^([A-Ha-h])\s*[．.、:：]\s*(.*)$/;
   const SHARED_HEADER_RE = /^共用备选答案\s*[:：]?\s*$/;
+  const TOPIC_RE = /^(专题\s*\d+[\s\u3000]+.+?)\s*$/;
+  const TYPE_SUBHEADING_RE = /^A[1-4]\s*型题\s*[｜|]/;
   const ANSWER_MARKER_RE =
     /(?:【\s*(?:正确|参考)?答案\s*】|(?:正确|参考)?答案\s*[:：])\s*/;
   const LEADING_ANSWER_RE =
     /^([A-Ha-h](?:\s*[,，、]?\s*[A-Ha-h])*)/;
+  const EXPLANATION_ANSWER_RE =
+    /^(\d{1,4})\s*【([A-Za-z][0-9]?)】\s*答案\s*([A-Ha-h])\s*(.*)$/;
 
   function clean(value) {
     return String(value == null ? "" : value)
@@ -72,6 +78,10 @@
   }
 
   function sectionNameFromLine(line) {
+    const topic = line.match(TOPIC_RE);
+    if (topic) {
+      return clean(topic[1]);
+    }
     const numbered = line.match(SECTION_RE);
     if (numbered) {
       return sectionName(numbered[2]);
@@ -124,6 +134,76 @@
     };
   }
 
+  function extractExplanationMap(lines) {
+    const result = new Map();
+    const start = lines.findIndex((line) =>
+      /^第[三3]部分\s*[｜|]?\s*逐题解析/.test(line)
+    );
+    if (start < 0) {
+      return result;
+    }
+
+    // 答案速查表：表格单元格在扁平文本中逐行出现，常见为“题号/答案”交替。
+    // 逐题解析中的答案更完整；这里仅作为解析缺失时的兜底。
+    const keyStart = lines.findIndex((line) =>
+      /^第[二2]部分\s*[｜|]?\s*答案速查/.test(line)
+    );
+    if (keyStart >= 0 && keyStart < start) {
+      for (let i = keyStart + 1; i < start; i += 1) {
+        const numberMatch = lines[i].match(/^\d{1,4}$/);
+        if (!numberMatch) continue;
+        for (let j = i + 1; j < Math.min(start, i + 4); j += 1) {
+          if (/^[A-H]$/i.test(lines[j])) {
+            result.set(Number(numberMatch[1]), {
+              letters: normalizeAnswer(lines[j]),
+              analysis: "",
+              analysisLines: []
+            });
+            break;
+          }
+          if (/^\d{1,4}$/.test(lines[j])) break;
+        }
+      }
+    }
+
+    const appendix = lines.findIndex(
+      (line, index) => index > start && /^附录\s*[｜|]/.test(line)
+    );
+    const end = appendix >= 0 ? appendix : lines.length;
+    let current = null;
+    for (let i = start + 1; i < end; i += 1) {
+      const line = lines[i];
+      const answer = line.match(EXPLANATION_ANSWER_RE);
+      if (answer) {
+        const number = Number(answer[1]);
+        const info = result.get(number) || {
+          letters: [],
+          analysis: "",
+          analysisLines: []
+        };
+        info.letters = normalizeAnswer(answer[3]);
+        info.answerText = clean(answer[4]);
+        if (!Array.isArray(info.analysisLines)) info.analysisLines = [];
+        result.set(number, info);
+        current = info;
+        continue;
+      }
+      if (TOPIC_RE.test(line)) {
+        current = null;
+        continue;
+      }
+      if (current) {
+        const text = line.replace(/^解析\s*[:：]?\s*/, "").trim();
+        if (text) current.analysisLines.push(text);
+      }
+    }
+    for (const info of result.values()) {
+      info.analysis = clean((info.analysisLines || []).join(" "));
+      delete info.analysisLines;
+    }
+    return result;
+  }
+
   function decodeXml(text) {
     return String(text || "")
       .replace(/&#x([0-9a-f]+);/gi, (_, hex) =>
@@ -167,6 +247,14 @@
     let currentQuestion = null;
     let sharedOptions = [];
     let collectingShared = false;
+    const explanationMap = extractExplanationMap(lines);
+    const answerKeyIndex = lines.findIndex((line) =>
+      /^第[二2]部分\s*[｜|]?\s*答案速查/.test(line)
+    );
+    const questionLimit =
+      explanationMap.size > 0 && answerKeyIndex >= 0
+        ? answerKeyIndex
+        : lines.length;
 
     function ensureChapter(name) {
       let chapter = chapters.find((item) => item.name === name);
@@ -193,7 +281,13 @@
         });
         return;
       }
-      if (!question.answer.length) {
+      const explanation = explanationMap.get(question.number);
+      const answerLetters = question.answer.length
+        ? question.answer
+        : explanation && explanation.letters
+        ? explanation.letters
+        : [];
+      if (!answerLetters.length) {
         warnings.push({
           line: question.line,
           reason: "缺少答案",
@@ -201,15 +295,14 @@
         });
         return;
       }
-      const answerLetters = question.answer.join("");
       const correctText = options
-        .filter((option) => question.answer.includes(option.label.toUpperCase()))
+        .filter((option) => answerLetters.includes(option.label.toUpperCase()))
         .map((option) => clean(option.text))
         .filter(Boolean)
         .join("；");
       const type =
-        question.answer.length > 1 ? "multiple_choice" : "single_choice";
-      currentChapter.questions.push({
+        answerLetters.length > 1 ? "multiple_choice" : "single_choice";
+      const parsedQuestion = {
         type,
         number: question.number,
         stem: clean(question.stem),
@@ -219,13 +312,24 @@
           textStatus: "ok"
         })),
         answer: {
-          correct: answerLetters,
+          correct: answerLetters.join(""),
           correctText: correctText || null,
           correctStatus: "visible",
           result: "unknown"
         },
         sourceTitle: courseName
-      });
+      };
+      if (question.originalType) {
+        parsedQuestion.originalType = question.originalType;
+      }
+      const analysis =
+        (explanation && explanation.analysis) ||
+        question.analysis ||
+        "";
+      if (analysis) {
+        parsedQuestion.analysis = analysis;
+      }
+      currentChapter.questions.push(parsedQuestion);
     }
 
     function startQuestion(number, stem, line) {
@@ -236,7 +340,9 @@
         line,
         options: [],
         sharedOptions: [],
-        answer: []
+        answer: [],
+        analysis: "",
+        originalType: ""
       };
     }
 
@@ -285,10 +391,20 @@
       });
     }
 
-    for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
+    for (let lineIndex = 0; lineIndex < questionLimit; lineIndex += 1) {
       const line = lines[lineIndex];
+      if (TYPE_SUBHEADING_RE.test(line)) {
+        finishQuestion();
+        sharedOptions = [];
+        collectingShared = false;
+        continue;
+      }
       const chapterName = sectionNameFromLine(line);
-      if (chapterName && !QUESTION_RE.test(line)) {
+      if (
+        chapterName &&
+        !QUESTION_RE.test(line) &&
+        !TAGGED_QUESTION_RE.test(line)
+      ) {
         finishQuestion();
         currentChapter = ensureChapter(chapterName);
         sharedOptions = [];
@@ -331,9 +447,11 @@
       }
 
       const question = line.match(QUESTION_RE);
-      if (question) {
-        const number = Number(question[1]);
-        const body = question[2];
+      const tagged = question ? null : line.match(TAGGED_QUESTION_RE);
+      if (question || tagged) {
+        const number = Number(question ? question[1] : tagged[1]);
+        const body = question ? question[2] : tagged[3];
+        const originalType = tagged ? tagged[2].toUpperCase() : "";
         const inline = extractInlineAnswer(body);
         if (inline && sharedOptions.length) {
           addQuestionWithShared(
@@ -349,12 +467,16 @@
           startQuestion(number, inline.stem, lineIndex + 1);
           if (currentQuestion) {
             currentQuestion.answer = inline.letters;
+            if (originalType) currentQuestion.originalType = originalType;
           }
           collectingShared = false;
           sharedOptions = [];
           continue;
         }
         startQuestion(number, body, lineIndex + 1);
+        if (currentQuestion && originalType) {
+          currentQuestion.originalType = originalType;
+        }
         collectingShared = false;
         sharedOptions = [];
         continue;

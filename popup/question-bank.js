@@ -451,6 +451,18 @@
     };
   }
 
+  function buildTeacherAnalysis(question) {
+    const data = question || {};
+    const candidate =
+      typeof data.analysis === "string"
+        ? data.analysis
+        : data.teacherAnalysis && typeof data.teacherAnalysis.text === "string"
+        ? data.teacherAnalysis.text
+        : "";
+    const text = candidate.trim();
+    return text ? { text } : null;
+  }
+
   /**
    * 规范化 buildQuestion() 的题目对象。target 为 rejected 时返回 null。
    * @returns {{plan:object, question:object|null}}
@@ -468,6 +480,7 @@
     const options = normalizeOptions(data.options);
     const identity = canonicalIdentity(data, contextData);
     const questionKey = plan.questionKey;
+    const teacherAnalysis = buildTeacherAnalysis(data);
     const courseId = normalizeId(
       readContextValue(data, contextData, "courseId")
     );
@@ -566,8 +579,8 @@
         identityQuality: getIdentityQuality(data),
 
         correctAnswer: buildCorrectAnswer(data, now),
-        teacherAnalysis: null,
-        analysisStatus: "not_supported",
+        teacherAnalysis,
+        analysisStatus: teacherAnalysis ? "visible" : "not_supported",
         importObservation: buildImportObservation(data, now),
 
         media: sanitizeMedia(data.media),

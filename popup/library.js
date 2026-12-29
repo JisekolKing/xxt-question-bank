@@ -212,6 +212,7 @@
               textStatus: "ok",
               options: question.options,
               answer: question.answer,
+              analysis: question.analysis || null,
               sourceTitle: parsed.courseName,
               sourceUrl: "",
               chapterId,
